@@ -323,8 +323,13 @@ def build_npc(game_data, output, settings=None, catalog=None, voice_audio=None):
     write_head_runtime(output, settings)
     generated = follower_records(plugin_path)
     topic_record_count = sum(1 + len(infos) for _, infos in (dialogue_topics or ()))
-    if len(generated) != len(items) + topic_record_count + 3 or len({r.form_id for r in generated}) != len(generated):
-        raise RuntimeError("Follower plugin record count mismatch")
+    expected_count = len(items) + topic_record_count + 3
+    unique_count = len({r.form_id for r in generated})
+    if len(generated) != expected_count or unique_count != len(generated):
+        raise RuntimeError(
+            f"Follower plugin record count mismatch "
+            f"(generated={len(generated)}, expected={expected_count}, unique_form_ids={unique_count})"
+        )
     reference = next(r for r in generated if r.kind == b"ACHR")
     if (uint(cell.form_id), 6) not in reference.groups or reference.groups[-1] != (uint(cell.form_id), 8):
         raise RuntimeError("Placed follower is not in the temple's persistent reference group")

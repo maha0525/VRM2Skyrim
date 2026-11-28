@@ -52,7 +52,10 @@ VRM0_PRESET_MAP = {
     "lookright": "lookRight",
 }
 
-EXTRA_HDPT_BASE_ID = 0x01000900
+# Reserved 0x8C0..0x8CF (16 slots) so extra facial HDPTs never collide with
+# original weapons (0x8D0..0x8DF) or custom voice DIAL/INFO (0x8E0..0x8FF, 0x900+).
+EXTRA_HDPT_BASE_ID = 0x010008C0
+MAX_EXTRA_HDPT = 16
 
 
 def extract_vrm_expressions(document):

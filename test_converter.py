@@ -249,6 +249,36 @@ class FormatTests(unittest.TestCase):
             self.assertEqual(mask & 1, expect_slot30, name)
             self.assertEqual(bool(mask & (1 << 30)), bool(expect_slot60), name)
 
+    def test_extra_hdpt_ids_do_not_collide_with_voice_or_weapon_ranges(self):
+        from combat_style import CUSTOM_STYLE_ID
+        from custom_voice import (
+            CUSTOM_VOICE_ID, VOICE_DIAL_BASE_ID, VOICE_INFO_BASE_ID,
+            VOICE_QUEST_ID, VOICE_RECRUIT_DIAL_ID, VOICE_RECRUIT_DLBR_ID,
+        )
+        from expressions import EXTRA_HDPT_BASE_ID, MAX_EXTRA_HDPT
+        from head_visibility import facial_extra_ids
+        from settings import MAX_ORIGINAL_WEAPONS
+        from weapon import first_person_id, weapon_id
+
+        extra_ids = set(range(EXTRA_HDPT_BASE_ID, EXTRA_HDPT_BASE_ID + MAX_EXTRA_HDPT))
+        weapon_ids = {
+            fid for i in range(MAX_ORIGINAL_WEAPONS) for fid in (weapon_id(i), first_person_id(i))
+        }
+        voice_fixed_ids = (
+            {CUSTOM_VOICE_ID, VOICE_QUEST_ID, VOICE_RECRUIT_DIAL_ID, VOICE_RECRUIT_DLBR_ID}
+            | set(range(VOICE_DIAL_BASE_ID, VOICE_RECRUIT_DIAL_ID))
+            | set(range(VOICE_INFO_BASE_ID, VOICE_INFO_BASE_ID + 256))
+        )
+        self.assertTrue(extra_ids.isdisjoint({CUSTOM_STYLE_ID}))
+        self.assertTrue(extra_ids.isdisjoint(weapon_ids))
+        self.assertTrue(extra_ids.isdisjoint(voice_fixed_ids))
+        self.assertEqual(
+            facial_extra_ids({"parts": [{"edid": f"P{i}"} for i in range(4)]}),
+            [EXTRA_HDPT_BASE_ID, EXTRA_HDPT_BASE_ID + 1, EXTRA_HDPT_BASE_ID + 2],
+        )
+        with self.assertRaises(ValueError):
+            facial_extra_ids({"parts": [{"edid": f"P{i}"} for i in range(MAX_EXTRA_HDPT + 2)]})
+
 
 if __name__ == "__main__":
     unittest.main()
