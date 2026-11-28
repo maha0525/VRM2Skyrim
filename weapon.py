@@ -208,9 +208,23 @@ def check_document(document):
         pbr = material.get('pbrMetallicRoughness', {})
         if not isinstance(pbr, dict):
             raise ValueError('glTF pbrMetallicRoughness must be an object')
-        for info in [pbr.get(k) for k in ('baseColorTexture', 'metallicRoughnessTexture')] + [material.get('normalTexture')]:
+        for info in ([pbr.get(k) for k in ('baseColorTexture', 'metallicRoughnessTexture')]
+                     + [material.get(k) for k in ('normalTexture', 'emissiveTexture')]):
             if info is not None:
                 texture(info)
+        if 'emissiveFactor' in material:
+            ef = material['emissiveFactor']
+            if (not isinstance(ef, list) or len(ef) != 3
+                    or any(type(v) not in (int, float) or not math.isfinite(v) or not 0 <= v <= 1 for v in ef)):
+                raise ValueError('glTF emissiveFactor must be 3 numbers in [0, 1]')
+        em_ext = material.get('extensions', {}).get('KHR_materials_emissive_strength')
+        if em_ext is not None:
+            if not isinstance(em_ext, dict):
+                raise ValueError('glTF KHR_materials_emissive_strength must be an object')
+            if 'emissiveStrength' in em_ext:
+                es = em_ext['emissiveStrength']
+                if type(es) not in (int, float) or not math.isfinite(es) or es < 0:
+                    raise ValueError('glTF emissiveStrength must be a non-negative finite number')
 
 
 def inspect_glb(path):
@@ -284,17 +298,38 @@ def material_textures(document, binary, index, stem, source_dir, texture_dir):
     manifest.append({'png': str(source_dir / f'{stem}_n.png'), 'relative': f'{texture_dir}/{stem}_n.dds', 'normal': True})
     nif_dir = texture_dir.replace('/', '\\')
     textures = {'Diffuse': f'{nif_dir}\\{stem}.dds', 'Normal': f'{nif_dir}\\{stem}_n.dds'}
+    emissive_factor = [float(v) for v in material.get('emissiveFactor', [0., 0., 0.])[:3]]
+    emissive_strength = float(material.get('extensions', {}).get(
+        'KHR_materials_emissive_strength', {}).get('emissiveStrength', 1.))
+    glow_image = None
+    if any(v > 0 for v in emissive_factor) and emissive_strength > 0:
+        if 'emissiveTexture' in material:
+            candidate = texture_image(document, binary, material['emissiveTexture']).convert('RGB')
+            if np.any(np.asarray(candidate) > 0):
+                glow_image = candidate
+        else:
+            glow_image = Image.new('RGB', (4, 4), (255, 255, 255))
+    glow = glow_image is not None
     coverage = float(np.mean(metallic >= METAL_THRESHOLD))
-    if coverage >= METAL_COVERAGE:
+    if glow:
+        # Skyrim SE BSLightingShaderProperty Shader_Type is either Glow_Shader (2) or Environment_Map (1);
+        # emissive weapons use Dawnbreaker-style Glow_Shader with normal-alpha gloss for metallic specular.
+        glow_image.save(source_dir / f'{stem}_g.png')
+        manifest.append({'png': str(source_dir / f'{stem}_g.png'), 'relative': f'{texture_dir}/{stem}_g.dds'})
+        textures['Glow'] = f'{nif_dir}\\{stem}_g.dds'
+    elif coverage >= METAL_COVERAGE:
         mask = Image.fromarray(np.round(np.clip(metallic, 0, 1) * 255).astype(np.uint8), 'L').convert('RGB')
         mask.save(source_dir / f'{stem}_m.png')
         manifest.append({'png': str(source_dir / f'{stem}_m.png'), 'relative': f'{texture_dir}/{stem}_m.dds',
                          'srgb': False})
         textures.update(EnvMap=ENVIRONMENT_MAP_NIF, EnvMask=f'{nif_dir}\\{stem}_m.dds')
     alpha = 1. if material.get('alphaMode', 'OPAQUE') == 'OPAQUE' else float(factor[3])
-    logging.info('Weapon material %s: %s, metal coverage %.3f, %s', index, stem, coverage,
-                 'environment mask' if 'EnvMask' in textures else 'no environment map')
-    return manifest, {'textures': textures, 'metal': 'EnvMask' in textures,
+    mode = f'glow map (emissive mult {emissive_strength:.2f})' if glow else (
+        'environment mask' if 'EnvMask' in textures else 'no environment map')
+    logging.info('Weapon material %s: %s, metal coverage %.3f, %s', index, stem, coverage, mode)
+    return manifest, {'textures': textures, 'metal': 'EnvMask' in textures, 'glow': glow,
+                      'emissive_color': emissive_factor if glow else [0., 0., 0.],
+                      'emissive_mult': emissive_strength if glow else 1.,
                       'double_sided': bool(material.get('doubleSided', False)), 'alpha': alpha}, \
         {key: material[key] for key in ('alphaMode', 'alphaCutoff', 'doubleSided') if key in material}, coverage
 

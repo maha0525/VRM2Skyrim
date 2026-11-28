@@ -26,6 +26,7 @@ static bool V2SToonEnabled=true;static uint2 V2SToonTextureSize;
 static float3 V2SToonUnshadedSum=0;
 float V2SToonData(uint i){return TexGlowSampler.Load(int3(i*4,V2SToonTextureSize.y-4,0)).a;}
 float3 V2SToonDiffuse(float3 v){return v;}
+float3 V2SToonAddEmissive(float3 s,float3 e){return s+e;}
 namespace TransferFunctions {
 float3 LinearToGamma22(float3 v){return v;}
 float3 Gamma22ToLinear(float3 v){return v;}
@@ -130,6 +131,31 @@ float3 actual=V2SFinishEffects(0,n,{view},coord,0,0);
 float3 expected=Original.SampleLevel(SourceSampler,{expected_uv},0).rgb;
 return float4(abs(actual-expected),1);'''
         run('matcap-'+name,atlas,matcap,body,.025)
+    # Emissive texture + HDR strength > 1.0, solid emissive without texture, and outline exclusion.
+    em_tex = Image.fromarray(np.stack(
+        [np.full((64, 64), 25), np.tile(np.arange(64)*4, (64, 1)),
+         np.tile(np.arange(64)[:, None]*4, (1, 64)), np.full((64, 64), 255)], axis=-1).astype(np.uint8))
+    doc, binary = embedded([em_tex])
+    m_em = {'emissiveTexture': {'index': 0}, 'emissiveFactor': [0.5, 1.0, 1.0],
+            'extensions': {'KHR_materials_emissive_strength': {'emissiveStrength': 2.2},
+                           'VRMC_materials_mtoon': {'shadeColorFactor': [1]*3}}}
+    atlas_em, report_em = build_material(output, doc, binary, m_em, parameters_for(m_em, authored=True))
+    run('emissive-textured-hdr', atlas_em, em_tex, '''float3 n=float3(0,1,0),v=float3(0,1,0);
+float3 actual=V2SFinishEffects(float3(.1,.2,.3),n,v,coord,0,0);
+float3 expected=float3(.1,.2,.3)+Original.SampleLevel(SourceSampler,coord,0).rgb*float3(1.1,2.2,2.2);
+return float4(abs(actual-expected),1);''', .06 if report_em['format']=='BC7_UNORM' else 1e-4)
+    atlas_em_out, _ = build_material(output, doc, binary, m_em, parameters_for(m_em, authored=True), outline=True)
+    run('emissive-outline-excluded', atlas_em_out, em_tex, '''float3 n=float3(0,1,0),v=float3(0,1,0);
+float3 actual=V2SFinishEffects(float3(.2,.2,.2),n,v,coord,0,0);
+return float4(abs(actual-float3(0,0,0)),1);''', 1e-5)
+    m_solid = {'emissiveFactor': [0.2, 0.5, 0.9],
+               'extensions': {'KHR_materials_emissive_strength': {'emissiveStrength': 1.5},
+                              'VRMC_materials_mtoon': {'shadeColorFactor': [1]*3}}}
+    atlas_solid, _ = build_material(output, {}, b'', m_solid, parameters_for(m_solid, authored=True))
+    run('emissive-solid-hdr', atlas_solid, em_tex, '''float3 n=float3(0,1,0),v=float3(0,1,0);
+float3 actual=V2SFinishEffects(float3(.1,.1,.1),n,v,coord,0,0);
+float3 expected=float3(.1,.1,.1)+float3(.3,.75,1.35);
+return float4(abs(actual-expected),1);''', 1e-5)
     (output/'effect-verification.json').write_text(json.dumps(results,indent=2),encoding='utf8')
     print('Native pixel effect reference cases passed:',len(results))
 

@@ -103,6 +103,18 @@ def normalize_material_colors(document):
         mtoon['outlineLightingMixFactor'] = props.get('_OutlineLightingMix', 1.)
         if textures.get('_BumpMap', -1) >= 0:
             material['normalTexture'] = {'index': textures['_BumpMap'], 'scale': props.get('_BumpScale', 1.)}
+        if textures.get('_EmissionMap', -1) >= 0:
+            material['emissiveTexture'] = {'index': textures['_EmissionMap']}
+        emission = vectors.get('_EmissionColor')
+        if emission is not None:
+            rgb = [max(0., float(v)) for v in emission[:3]]
+            peak = max(rgb) if rgb else 0.
+            if peak > 1.:
+                material['emissiveFactor'] = [v / peak for v in rgb]
+                material.setdefault('extensions', {})['KHR_materials_emissive_strength'] = {'emissiveStrength': peak}
+            else:
+                material['emissiveFactor'] = rgb
+                material.get('extensions', {}).pop('KHR_materials_emissive_strength', None)
 
 
 def lighting_flags_2(material):

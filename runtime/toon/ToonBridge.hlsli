@@ -26,6 +26,18 @@ float3 V2SToonDiffuse(float3 color)
     return Color::Albedo(ColorManagement::DiffuseToWorking(color));
 }
 
+// Add linear sRGB emissive radiance into the active Lighting.hlsl scene space
+// so HDR values (> 1.0) survive into both forward and deferred bloom without
+// diffuse-albedo darkening or clamping.
+float3 V2SToonAddEmissive(float3 surface, float3 linearEmissive)
+{
+#if defined(ENABLE_LL)
+    return surface + Color::LinearSRGBToWorking(linearEmissive);
+#else
+    return ColorManagement::LinearToScene(ColorManagement::SceneToLinear(surface) + linearEmissive);
+#endif
+}
+
 #include "VRM2Skyrim/ToonEffects.hlsli"
 
 void V2SInitializeToon()
@@ -54,7 +66,7 @@ void V2SInitializeToon()
         return;
     if (V2SToonAuthored) {
         uint version = (uint)round(V2SToonData(8) * 255.0);
-        V2SToonSourceDomain = version == 128 || version == 64;
+        V2SToonSourceDomain = version == 128 || version == 64 || version == 32;
         if (version != 255 && !V2SToonSourceDomain) return;
         if (V2SToonSourceDomain) {
             V2SToonSourceSize = uint2(round(V2SToonData(9)*255.0) + round(V2SToonData(10)*255.0)*256.0,
@@ -63,7 +75,7 @@ void V2SInitializeToon()
             if (any(V2SToonSourceSize == 0) || V2SToonSourceSize.x + 8 > width || V2SToonSourceSize.y + 12 > height) return;
             if (any((V2SToonWrap != 0) && (V2SToonWrap != 128) && (V2SToonWrap != 255))) return;
         }
-        if (version == 64) {
+        if (version == 64 || version == 32) {
             if (!V2SInitializeEffects()) return;
             V2SToonEffects = true;
         }
