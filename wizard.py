@@ -249,7 +249,8 @@ class WizardApplication:
         return {"filename": fname, "size": len(blob), "files": files}
 
     def upload_voice_zip(self, blob):
-        import io, zipfile
+        import io
+        import zipfile
         allowed = {".wav", ".ogg", ".mp3", ".flac", ".m4a"}
         dest_dir = self.workspace / "voice-inputs"
         dest_dir.mkdir(exist_ok=True)
@@ -274,7 +275,7 @@ class WizardApplication:
         return {"added": sorted(added), "count": len(added), "files": files}
 
     def voice_scenes(self, game, base_voice="FemaleEvenToned"):
-        from custom_voice import VOICE_SCENES, default_voice_lines, extract_sample_lines, voice_tools_status
+        from custom_voice import VOICE_SCENES, extract_sample_lines, voice_tools_status
         game_path = Path(game) if game else None
         samples = extract_sample_lines(game_path / "Data", base_voice) if game_path and (game_path / "Data/Skyrim.esm").is_file() else {}
         scenes = [{

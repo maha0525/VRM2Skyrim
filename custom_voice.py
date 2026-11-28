@@ -1144,7 +1144,6 @@ def voice_records(game_data: Path, settings):
     if settings.voice_mode != "custom":
         return [], [], []
 
-    lines_map = normalize_voice_lines(settings.custom_voice_lines)
     # Keep Allow Default Dialog (0x01) OFF so vanilla DialogueGeneric unvoiced fallback lines ("何だ？", "また今度", etc.) do not leak in
     vtyp_flag = 0x02 if settings.sex == "female" else 0x00
     vtyp = Record(b"VTYP", CUSTOM_VOICE_ID, 0, [

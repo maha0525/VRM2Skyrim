@@ -160,7 +160,8 @@ class CustomVoiceIntegrationTests(unittest.TestCase):
                 self.assertEqual(report["stats"]["fuz"], report["stats"]["total"])
 
     def test_wizard_voice_upload_audio_and_zip(self):
-        import io, json, zipfile
+        import io
+        import zipfile
         from wizard import WizardApplication
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -210,7 +211,9 @@ class CustomVoiceIntegrationTests(unittest.TestCase):
         self.assertNotEqual(even["follower_hello"]["ja"], khajiit["follower_hello"]["ja"])
 
     def test_tts_batch_items_and_zip_roundtrip(self):
-        import io, json, zipfile
+        import io
+        import json
+        import zipfile
         from custom_voice import build_tts_batch_items
         from wizard import WizardApplication
 

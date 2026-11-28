@@ -298,14 +298,13 @@ def build_npc(game_data, output, settings=None, catalog=None, voice_audio=None):
         (b"DATA", struct.pack("<6f", *location))])
     plugin_path = output / "mod" / settings.plugin_name
     dialogue_topics = None
-    voice_report = None
     if settings.voice_mode == "custom":
         from custom_voice import build_voice_assets, validate_custom_voice_settings, voice_records, write_voice_runtime
         validate_custom_voice_settings(settings)
         voice_flat, dialogue_topics, audio_manifest = voice_records(game_data, settings)
         appearance += voice_flat
         write_voice_runtime(output, settings)
-        voice_report = build_voice_assets(output, Path(game_data).parent, settings, audio_manifest, audio_files=voice_audio)
+        build_voice_assets(output, Path(game_data).parent, settings, audio_manifest, audio_files=voice_audio)
     items = [race, *appearance, npc, relation]
     weapon_report = None
     if settings.weapon_mode == 'original':
