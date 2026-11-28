@@ -3,7 +3,7 @@ import logging
 from pathlib import Path
 import struct
 
-from expressions import EXTRA_HDPT_BASE_ID, load_facial_manifest, validate_facial_assets
+from expressions import EXTRA_HDPT_BASE_ID, MAX_EXTRA_HDPT, load_facial_manifest, validate_facial_assets
 from plugin import Record
 
 HEAD_COVER_ID = 0x0100080B  # Retired 0.5.1 item: keep its saved FormID inert.
@@ -23,7 +23,10 @@ def _mesh_relative(mod_relative: str) -> bytes:
 def facial_extra_ids(facial) -> list[int]:
     if not facial:
         return []
-    return [EXTRA_HDPT_BASE_ID + i for i in range(max(0, len(facial['parts']) - 1))]
+    count = max(0, len(facial['parts']) - 1)
+    if count > MAX_EXTRA_HDPT:
+        raise ValueError(f'Too many extra facial HeadParts ({count} > {MAX_EXTRA_HDPT})')
+    return [EXTRA_HDPT_BASE_ID + i for i in range(count)]
 
 
 def head_records(settings, race_id, facial=None):

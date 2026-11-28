@@ -30,9 +30,10 @@
 | `0x870` | `FLST` | 着席高さ補正の対象となる椅子・ベンチのリスト (`seating.SEATS_ID`) |
 | `0x880` | `CSTY` | フォロワー専用の戦闘スタイル (`combat_style.CUSTOM_STYLE_ID`) |
 | `0x880`–`0x8BF` | `ARMA` | 旧仕様の体型合わせアドオン領域（過去のプロファイル読み込み時のみ認識, `armor_patch.py`） |
+| `0x8C0`–`0x8CF` | `HDPT` | 表情有効時の追加顔パーツ（最大 16 件：マルチマテリアル等の 2 つ目以降の `BSDynamicTriShape`, `expressions.EXTRA_HDPT_BASE_ID`, `NPC_` `PNAM` と `RACE` `HEAD` に直接登録） |
 | `0x8D0`–`0x8DF` | `WEAP` / `STAT` | オリジナル武器（最大 8 本：WEAP `0x8D0 + 2n`, 1 人称モデルの STAT `0x8D1 + 2n`, `weapon.weapon_id` / `weapon.first_person_id`, `settings.MAX_ORIGINAL_WEAPONS`）。1 本目は `0x8D0` / `0x8D1` |
-| `0x8E0`–`0x8FF` | （予約領域） | 未使用 |
-| `0x900` 以降 | `HDPT` | 表情有効時の追加顔パーツ（マルチマテリアル等の 2 つ目以降の `BSDynamicTriShape`, `expressions.EXTRA_HDPT_BASE_ID`, `NPC_` `PNAM` と `RACE` `HEAD` に直接登録） |
+| `0x8E0`–`0x8FF` | `VTYP` / `QUST` / `DIAL` / `DLBR` | カスタムボイス基盤（`custom_voice.CUSTOM_VOICE_ID`, `VOICE_QUEST_ID`, `VOICE_DIAL_BASE_ID`, `VOICE_RECRUIT_DIAL_ID`, `VOICE_RECRUIT_DLBR_ID`） |
+| `0x900`–`0xFFF` | `INFO` | カスタムボイスの個別セリフ応答（`custom_voice.VOICE_INFO_BASE_ID` 以降を連番で使用） |
 | `0x1000` 以降 | `ARMA` | 体型合わせ済みの公式装備アドオン（元アドオンごとに 1 件, `armor_fitting.py`） |
 
 ---
