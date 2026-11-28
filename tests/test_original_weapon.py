@@ -475,6 +475,52 @@ class TextureTests(unittest.TestCase):
             self.assertEqual(['-srgb' in c for c in commands], [False, True])
             self.assertFalse((output / 'texture-sources').exists())  # avatar flat_n is not added
 
+    def test_emissive_texture_and_strength_become_skyrim_glow_map(self):
+        size = (8, 8)
+        base = Image.new('RGBA', size, (40, 40, 45, 255))
+        packed = Image.new('RGB', size, (0, 64, 255))  # metallic 1.0
+        normal = Image.new('RGB', size, (128, 128, 255))
+        emissive = Image.new('RGB', size, (30, 220, 255))
+        material = {'pbrMetallicRoughness': {'baseColorTexture': {'index': 0}, 'metallicRoughnessTexture': {'index': 1}},
+                    'normalTexture': {'index': 2}, 'emissiveTexture': {'index': 3}, 'emissiveFactor': [1, 1, 1],
+                    'extensions': {'KHR_materials_emissive_strength': {'emissiveStrength': 2.2}}}
+        document, binary = glb_document([material], [png(base), png(packed), png(normal), png(emissive)])
+        weapon.check_document(document)
+        _, (manifest, materials, _, _) = self.prepare(document, binary)
+        self.assertEqual([Path(e['relative']).name for e in manifest], ['weapon.dds', 'weapon_n.dds', 'weapon_g.dds'])
+        self.assertNotIn('srgb', manifest[2])  # glow map converts as sRGB
+        self.assertEqual(Image.open(manifest[2]['png']).getpixel((0, 0)), (30, 220, 255))
+        shader = materials['V2SWeaponMaterial_00000']
+        self.assertTrue(shader['glow'])
+        self.assertFalse(shader['metal'])
+        self.assertEqual(shader['textures']['Glow'], 'textures\\vrm2skyrim\\probe\\weapon_g.dds')
+        self.assertNotIn('EnvMap', shader['textures'])
+        self.assertEqual(shader['emissive_color'], [1., 1., 1.])
+        self.assertAlmostEqual(shader['emissive_mult'], 2.2)
+
+        # Solid emissiveFactor without emissiveTexture produces a 4x4 white glow map tinted by Emissive_Color.
+        solid = {'pbrMetallicRoughness': {'baseColorFactor': [.1, .1, .1, 1], 'metallicFactor': 0},
+                 'emissiveFactor': [.2, .8, 1.]}
+        _, (s_manifest, s_mats, _, _) = self.prepare(*glb_document([solid], []))
+        self.assertEqual([Path(e['relative']).name for e in s_manifest], ['weapon.dds', 'weapon_n.dds', 'weapon_g.dds'])
+        self.assertEqual(Image.open(s_manifest[2]['png']).getpixel((0, 0)), (255, 255, 255))
+        self.assertEqual(s_mats['V2SWeaponMaterial_00000']['emissive_color'], [.2, .8, 1.])
+
+        # All-black emissive texture or zero strength falls back to standard metal/plain shader.
+        black_em = Image.new('RGB', size, (0, 0, 0))
+        _, (b_manifest, b_mats, _, _) = self.prepare(
+            *glb_document([material], [png(base), png(packed), png(normal), png(black_em)]))
+        self.assertEqual([Path(e['relative']).name for e in b_manifest], ['weapon.dds', 'weapon_n.dds', 'weapon_m.dds'])
+        self.assertFalse(b_mats['V2SWeaponMaterial_00000']['glow'])
+        self.assertTrue(b_mats['V2SWeaponMaterial_00000']['metal'])
+
+        # Malformed emissive fields are rejected by check_document.
+        for bad in ({'emissiveTexture': {'index': 9}}, {'emissiveFactor': [1, 2, 0]},
+                    {'extensions': {'KHR_materials_emissive_strength': {'emissiveStrength': -1}}}):
+            bad_doc, _ = glb_document([bad], [])
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                weapon.check_document(bad_doc)
+
 
 class RecordTests(unittest.TestCase):
     def setUp(self):
@@ -1039,6 +1085,42 @@ class NifTests(unittest.TestCase):
             with NifFile(str(path)) as nif:
                 self.assertEqual(nif.shapes[0].shader.blockname, 'BSEffectShaderProperty')
             self.assertAlmostEqual(base_dimensions(path)['grip'], 1 / 3)
+
+    def test_glow_weapon_writes_dawnbreaker_shader_and_reads_back(self):
+        from weapon_nif import GLOW_SHADER, read_weapon, write_weapon_nif
+        rng = np.random.default_rng(11)
+        points = rng.normal(size=(150, 3)) * [.02, .5, .04]
+        settings = FollowerSettings(mod_name='Probe', weapon_mode='original',
+                                    original_weapons=[original(grip=.3, length=90, kind='sword', base='SteelSword')])
+        placed = points @ placement(points, .3, 90)[:3, :3].T + placement(points, .3, 90)[:3, 3]
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            base_nif(output / 'base.nif')
+            texture_dir = output / 'mod/textures' / settings.asset_dir
+            texture_dir.mkdir(parents=True)
+            for name in ('weapon.dds', 'weapon_n.dds', 'weapon_g.dds'):
+                (texture_dir / name).write_bytes(b'DDS ')
+            nif = output / 'mod/meshes' / settings.asset_dir / 'weapon.nif'
+            nif.parent.mkdir(parents=True)
+            shapes = [{'name': 'Weapon_00000', 'vertices': placed, 'normals': np.tile([0, 0, 1.], (len(placed), 1)),
+                       'uvs': np.zeros((len(placed), 2)), 'triangles': [(j, j + 1, j + 2) for j in range(0, 147, 3)],
+                       'metal': False, 'glow': True, 'emissive_color': [1., .95, .9], 'emissive_mult': 2.2,
+                       'textures': {'Diffuse': 'textures\\vrm2skyrim\\probe\\weapon.dds',
+                                    'Normal': 'textures\\vrm2skyrim\\probe\\weapon_n.dds',
+                                    'Glow': 'textures\\vrm2skyrim\\probe\\weapon_g.dds'}}]
+            result = write_weapon_nif(nif, shapes, output / 'base.nif', 'WeaponSword')
+            back = read_weapon(nif)
+            shape = back['shapes'][0]
+            self.assertEqual(shape['shader_type'], GLOW_SHADER['Shader_Type'])
+            self.assertEqual(shape['shader_flags_1'], GLOW_SHADER['Shader_Flags_1'])
+            self.assertEqual(shape['shader_flags_2'], GLOW_SHADER['Shader_Flags_2'])
+            np.testing.assert_allclose(shape['emissive_color'], [1., .95, .9], atol=1e-5)
+            self.assertAlmostEqual(shape['emissive_mult'], 2.2, places=5)
+            self.assertEqual(shape['textures'].get('Glow'), 'textures\\vrm2skyrim\\probe\\weapon_g.dds')
+            (output / 'weapon.json').write_text(json.dumps({'nif': nif.relative_to(output / 'mod').as_posix(),
+                                                            'collision': result, 'shared_textures': []}), encoding='utf8')
+            _, textures = weapon.validate_weapon_model(output, settings)
+            self.assertEqual(len(textures), 3)
 
 
 @unittest.skipUnless(find_game(), 'Local Skyrim.esm required')

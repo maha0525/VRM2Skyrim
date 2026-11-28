@@ -219,7 +219,7 @@ def shader_package(shader_root, output, diagnostic=False, archive_dir=None, lice
                 'patched_composite_sha256': hashlib.sha256(composite).hexdigest(),
                 'scope': 'non-landscape non-PBR Glowmap with private legacy or authored-material DDS signature',
                 'authored_face_metadata_version': 1,
-                'authored_material_metadata_version': 3,
+                'authored_material_metadata_version': 4,
                 'original_evaluation_for_unmarked_materials': True}
     (target/'VRM2Skyrim/adapter.json').write_text(json.dumps(metadata, indent=2), encoding='utf8')
     suffix = '-Diagnostic' if diagnostic else ''
@@ -404,7 +404,7 @@ def validate_toon(output):
         from toon_outlines import PREFIX
         if entry['shape'].startswith(PREFIX) != (entry.get('role') == 'outline'):
             raise ValueError('MToon outline role/shape ownership mismatch')
-        if entry.get('metadata_version') == 3 and bool(entry['effects']['outline']) != (entry.get('role') == 'outline'):
+        if entry.get('metadata_version') in {3, 4} and bool(entry['effects']['outline']) != (entry.get('role') == 'outline'):
             raise ValueError('MToon outline role/control mismatch')
         key = (entry['file'], entry['shape'])
         if key in seen:
@@ -420,7 +420,7 @@ def validate_toon(output):
                                                        'metadata_version', 'rectangles', 'effects']}
             shade_key = (relative, json.dumps(expected, sort_keys=True), entry['sha256'])
             if shade_key not in checked_shades:
-                if entry.get('metadata_version') == 3:
+                if entry.get('metadata_version') in {3, 4}:
                     from toon_effects import validate_material
                     validate_material(output/'mod'/relative, entry['parameters'], entry)
                 else:

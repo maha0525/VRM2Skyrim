@@ -64,9 +64,10 @@ VRM Skyrim Converter は、元の VRM アバターに設定された **MToon 材
   - ノーマルマップと凹凸の強さ（`normalTexture.scale`）
   - MatCap テクスチャと加算色（`matcapTexture` / `matcapFactor`）
   - リムライトの色・強さ・広がり・光源追従・リムマスクテクスチャ（`parametricRimColorFactor` / `parametricRimFresnelPowerFactor` / `parametricRimLiftFactor` / `rimLightingMixFactor` / `rimMultiplyTexture`）
+  - 自己発光（`emissiveTexture` / `emissiveFactor` / `KHR_materials_emissive_strength`、HDR 発光によるブルーム対応）
   - 実寸幅（`worldCoordinates`）の輪郭線（太さ・色・輪郭線幅マスク `outlineWidthMultiplyTexture`）
 - **現在の変換で省略される要素**
-  - 画面比率（`screenCoordinates`）指定の輪郭線、自己発光テクスチャ（`emissiveTexture`）、UV アニメーションは未対応のため省略されます。
+  - 画面比率（`screenCoordinates`）指定の輪郭線、UV アニメーションは未対応のため省略されます。
 - **設定 JSON での指定キー**
   - 設定 JSON ファイル（`--settings`）で切り替える場合のキーは `"toon_enabled": true`（または `false`）のみです。
 

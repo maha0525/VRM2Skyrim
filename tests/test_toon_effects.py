@@ -80,6 +80,80 @@ class EffectTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'controls changed'):
                 validate_material(path, params, invalid)
 
+    def test_authored_emissive_texture_solid_zero_and_vrm0_migration(self):
+        shade_img = Image.new('RGBA', (64, 8), (180, 170, 160, 255))
+        emissive_img = Image.new('RGBA', (7, 5), (20, 220, 255, 255))
+        doc, binary = embedded([shade_img, emissive_img], [[10497, 10497], [33071, 33648]])
+        material = {
+            'emissiveTexture': {'index': 1},
+            'emissiveFactor': [0.5, 0.9, 1.0],
+            'extensions': {
+                'KHR_materials_emissive_strength': {'emissiveStrength': 2.2},
+                'VRMC_materials_mtoon': {'shadeMultiplyTexture': {'index': 0}, 'shadeColorFactor': [1]*3},
+            },
+        }
+        params, effects = parameters_for(material, authored=True), effects_for(material)
+        np.testing.assert_allclose([effects['emissive_r'], effects['emissive_g'], effects['emissive_b']],
+                                   [1.1, 1.98, 2.2])
+        images = images_for(doc, binary, material)
+        self.assertIsNotNone(images[4])
+        atlas, rectangles = pack_material(images, params, effects)
+        x, y, w, h, _, _ = rectangles[4]
+        np.testing.assert_array_equal(emissive_img, atlas.crop((x, y, x+w, y+h)))
+        row = effect_metadata(params, rectangles, effects)
+        self.assertEqual(row[8][3], 32)
+        self.assertEqual(row[56][3], 1 | 16)
+        self.assertEqual(struct.unpack('<f', bytes(row[i][3] for i in range(112, 116)))[0], np.float32(1.1))
+        self.assertEqual(struct.unpack('<f', bytes(row[i][3] for i in range(120, 124)))[0], np.float32(2.2))
+        with tempfile.TemporaryDirectory() as temp:
+            data, report = build_material(temp, doc, binary, material, params)
+            self.assertEqual(report['metadata_version'], 4)
+            path = Path(temp)/'emissive.dds'
+            path.write_bytes(data)
+            validate_material(path, params, report)
+            tampered = copy.deepcopy(report)
+            tampered['effects']['emissive_b'] = 1.0
+            with self.assertRaisesRegex(ValueError, 'controls changed'):
+                validate_material(path, params, tampered)
+
+        # Solid emissive needs no 5th atlas texture rect.
+        solid = {
+            'emissiveFactor': [0.1, 0.4, 0.8],
+            'extensions': {
+                'KHR_materials_emissive_strength': {'emissiveStrength': 0.5},
+                'VRMC_materials_mtoon': {'shadeColorFactor': [1]*3},
+            },
+        }
+        self.assertIsNone(images_for(doc, binary, solid)[4])
+        np.testing.assert_allclose([effects_for(solid)['emissive_r'], effects_for(solid)['emissive_b']], [0.05, 0.4])
+
+        # Zero factor or zero strength omits the emissive texture from the atlas.
+        for disabled in (
+            {'emissiveTexture': {'index': 1}, 'emissiveFactor': [0, 0, 0],
+             'extensions': {'KHR_materials_emissive_strength': {'emissiveStrength': 2.0},
+                            'VRMC_materials_mtoon': {'shadeColorFactor': [1]*3}}},
+            {'emissiveTexture': {'index': 1}, 'emissiveFactor': [1, 1, 1],
+             'extensions': {'KHR_materials_emissive_strength': {'emissiveStrength': 0.0},
+                            'VRMC_materials_mtoon': {'shadeColorFactor': [1]*3}}},
+        ):
+            self.assertIsNone(images_for(doc, binary, disabled)[4])
+
+        # VRM0 _EmissionColor (including HDR > 1) and _EmissionMap migrate idempotently.
+        vrm0 = {'materials': [{}], 'extensions': {'VRM': {'materialProperties': [{
+            'shader': 'VRM/MToon',
+            'vectorProperties': {'_EmissionColor': [0.25, 1.5, 2.5, 1.0]},
+            'textureProperties': {'_EmissionMap': 3},
+            'floatProperties': {},
+        }]}}}
+        normalize_material_colors(vrm0)
+        saved = copy.deepcopy(vrm0)
+        normalize_material_colors(vrm0)
+        self.assertEqual(saved, vrm0)
+        migrated = vrm0['materials'][0]
+        self.assertEqual(migrated['emissiveTexture'], {'index': 3})
+        np.testing.assert_allclose(migrated['emissiveFactor'], [0.1, 0.6, 1.0])
+        self.assertAlmostEqual(migrated['extensions']['KHR_materials_emissive_strength']['emissiveStrength'], 2.5)
+
     def test_outline_width_uses_linear_green_and_metres(self):
         im = Image.new('RGBA', (2, 2), (255, 128, 0, 255))
         doc, binary = embedded([im], [[33071, 33071]])

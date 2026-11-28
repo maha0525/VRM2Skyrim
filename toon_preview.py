@@ -409,7 +409,11 @@ def build_toon_material_nodes(material, output, document=None, binary=None):
     gi_eq = float(params['gi_equalization'])
 
     cache_dir = Path(output) / 'toon-preview-cache'
-    shade_img = matcap_img = rim_mask_img = normal_img = None
+    shade_img = matcap_img = rim_mask_img = normal_img = emissive_img = None
+    emissive_factor = policy.get('emissiveFactor', [0.0, 0.0, 0.0])
+    emissive_strength = float(policy.get('extensions', {}).get('KHR_materials_emissive_strength', {}).get('emissiveStrength', 1.0))
+    emissive_color = [max(0.0, float(c)) * max(0.0, emissive_strength) for c in emissive_factor[:3]]
+    has_emissive = (not is_outline) and any(c > 1e-5 for c in emissive_color)
     if authored and document is not None and binary is not None:
         try:
             shade_img = _load_glb_texture(cache_dir, document, binary, mtoon.get('shadeMultiplyTexture'), 'sRGB')
@@ -417,6 +421,8 @@ def build_toon_material_nodes(material, output, document=None, binary=None):
                 matcap_img = _load_glb_texture(cache_dir, document, binary, mtoon.get('matcapTexture'), 'sRGB')
             rim_mask_img = _load_glb_texture(cache_dir, document, binary, mtoon.get('rimMultiplyTexture'), 'sRGB')
             normal_img = _load_glb_texture(cache_dir, document, binary, policy.get('normalTexture'), 'Non-Color')
+            if has_emissive:
+                emissive_img = _load_glb_texture(cache_dir, document, binary, policy.get('emissiveTexture'), 'sRGB')
         except Exception as exc:
             LOG.warning('Falling back to factor MToon preview for %s: %s', material.name, exc)
 
@@ -535,6 +541,13 @@ def build_toon_material_nodes(material, output, document=None, binary=None):
             outline_color = [effects[k] for k in ('outline_r', 'outline_g', 'outline_b')]
             mixed = _add_rgb_mix(tree, effects['outline_mix'], (1.0, 1.0, 1.0), surface)
             surface = _add_rgb_multiply(tree, mixed, outline_color)
+        elif has_emissive:
+            if emissive_img is not None:
+                em_tex = _make_tex_node(tree, emissive_img[0], emissive_img[1])
+                em_term = _add_rgb_multiply(tree, em_tex.outputs['Color'], emissive_color)
+            else:
+                em_term = emissive_color
+            surface = _add_rgb_mix(tree, 1.0, surface, em_term, blend_type='ADD', clamp=False)
 
     emission = tree.nodes.new('ShaderNodeEmission')
     emission.inputs['Strength'].default_value = 1.0

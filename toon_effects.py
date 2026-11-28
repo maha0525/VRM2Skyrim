@@ -1,4 +1,4 @@
-"""Version 3 source atlas for shade, MatCap, rim mask and tangent normals."""
+"""Version 4 source atlas for shade, MatCap, rim mask, tangent normals and emission."""
 import hashlib
 import json
 import logging
@@ -12,10 +12,13 @@ from PIL import Image
 from dds import validate_dds
 from toon_shade import ROOT, WRAP_CODES, metadata_pixels, shade_image
 
-MAP_NAMES = ('shade', 'matcap', 'rim_mask', 'normal')
+MAP_NAMES = ('shade', 'matcap', 'rim_mask', 'normal', 'emissive')
 FLOAT_FIELDS = ('rim_r', 'rim_g', 'rim_b', 'rim_power', 'rim_lift', 'rim_mix',
                 'outline_r', 'outline_g', 'outline_b', 'outline_mix')
-METADATA_BLOCKS = 102
+EMISSIVE_FIELDS = ('emissive_r', 'emissive_g', 'emissive_b')
+METADATA_VERSION = 4
+METADATA_VERSION_BYTE = 32
+METADATA_BLOCKS = 124
 
 
 def effects_for(material, outline=False):
@@ -26,6 +29,13 @@ def effects_for(material, outline=False):
               mtoon.get('outlineLightingMixFactor', 1.)]
     result = dict(zip(FLOAT_FIELDS, values))
     result['normal_scale'] = material.get('normalTexture', {}).get('scale', 1.)
+    emissive_factor = material.get('emissiveFactor', [0., 0., 0.])
+    emissive_strength = material.get('extensions', {}).get('KHR_materials_emissive_strength', {}).get('emissiveStrength', 1.)
+    if (len(emissive_factor) != 3 or not np.isfinite(emissive_strength) or emissive_strength < 0
+            or not all(np.isfinite(v) and v >= 0 for v in emissive_factor)):
+        raise ValueError('Invalid authored emissive controls')
+    for key, channel in zip(EMISSIVE_FIELDS, emissive_factor):
+        result[key] = float(channel) * float(emissive_strength)
     if len(values) != len(FLOAT_FIELDS) or not all(np.isfinite(v) for v in result.values()):
         raise ValueError('Invalid authored MToon effect controls')
     if any(result[k] < 0 for k in ['rim_r', 'rim_g', 'rim_b', 'rim_power', 'outline_r', 'outline_g', 'outline_b']):
@@ -38,11 +48,15 @@ def effects_for(material, outline=False):
 
 def images_for(document, binary, material):
     mtoon = material['extensions']['VRMC_materials_mtoon']
+    effects = effects_for(material)
+    has_emission = any(effects[k] > 0 for k in EMISSIVE_FIELDS)
     images = [shade_image(document, binary, material)[0]]
     for key, factor in [('matcapTexture', mtoon.get('matcapFactor', [1, 1, 1])),
-                        ('rimMultiplyTexture', [1, 1, 1]), ('normalTexture', [1, 1, 1])]:
-        info = material.get(key) if key == 'normalTexture' else mtoon.get(key)
-        if info is None or (key == 'matcapTexture' and not any(factor)):
+                        ('rimMultiplyTexture', [1, 1, 1]),
+                        ('normalTexture', [1, 1, 1]),
+                        ('emissiveTexture', [1, 1, 1])]:
+        info = material.get(key) if key in {'normalTexture', 'emissiveTexture'} else mtoon.get(key)
+        if info is None or (key == 'matcapTexture' and not any(factor)) or (key == 'emissiveTexture' and not has_emission):
             images.append(None)
             continue
         synthetic = {'extensions': {'VRMC_materials_mtoon': {
@@ -58,7 +72,7 @@ def atlas_layout(images):
     layouts = []
     for width in candidates:
         x = y = row = 0
-        rectangles = [None]*4
+        rectangles = [None]*len(MAP_NAMES)
         for i, w, h in boxes:
             if x+w > width:
                 y += row
@@ -75,20 +89,35 @@ def atlas_layout(images):
     return (width, height), rectangles
 
 
-def effect_metadata(parameters, rectangles, effects):
+def _encode_rect(rect):
+    values = ([0]*10 if rect is None else
+              [v for n in rect[:4] for v in [n & 255, n >> 8]] + [WRAP_CODES[n] for n in rect[4:]])
+    return [(0, 0, 0, v) for v in values]
+
+
+def effect_metadata(parameters, rectangles, effects, version=METADATA_VERSION):
+    if version not in {3, 4}:
+        raise ValueError(f'Unsupported authored MToon metadata version: {version}')
     shade = rectangles[0]
     result = metadata_pixels(parameters, shade[2:4], shade[4:])
-    result[8] = (0, 0, 0, 64)
+    result[8] = (0, 0, 0, 64 if version == 3 else METADATA_VERSION_BYTE)
     result.append((0, 0, 0, 0))  # slot 15 reserved
-    for rect in rectangles:
-        values = [0]*10 if rect is None else [v for n in rect[:4] for v in [n & 255, n >> 8]]+[WRAP_CODES[n] for n in rect[4:]]
-        result += [(0, 0, 0, v) for v in values]
-    result.append((0, 0, 0, sum(1 << i for i, rect in enumerate(rectangles) if rect is not None)))
+    for rect in rectangles[:4]:
+        result += _encode_rect(rect)
+    active_rects = rectangles[:4] if version == 3 else rectangles[:len(MAP_NAMES)]
+    result.append((0, 0, 0, sum(1 << i for i, rect in enumerate(active_rects) if rect is not None)))
     for key in FLOAT_FIELDS:
         result += [(0, 0, 0, v) for v in struct.pack('<f', effects[key])]
     result.append((0, 0, 0, int(effects['outline'])))
     result += [(0, 0, 0, v) for v in struct.pack('<f', effects['normal_scale'])]
-    assert len(result) == METADATA_BLOCKS
+    if version == 4:
+        emissive_rect = rectangles[4] if len(rectangles) > 4 else None
+        result += _encode_rect(emissive_rect)
+        for key in EMISSIVE_FIELDS:
+            result += [(0, 0, 0, v) for v in struct.pack('<f', effects.get(key, 0.))]
+        assert len(result) == METADATA_BLOCKS
+    else:
+        assert len(result) == 102
     return result
 
 
@@ -114,9 +143,11 @@ def validate_material(path, parameters, report):
         raise ValueError('Authored MToon atlas changed')
     if report['source_size'] != report['rectangles'][0][2:4]:
         raise ValueError('Authored MToon source domain changed')
-    expected = np.asarray(effect_metadata(parameters, report['rectangles'], report['effects']))
+    version = report.get('metadata_version', METADATA_VERSION)
+    expected = np.asarray(effect_metadata(parameters, report['rectangles'], report['effects'], version=version))
+    blocks = len(expected)
     with Image.open(path) as image:
-        actual = np.asarray(image.convert('RGBA').crop((0, image.height-4, METADATA_BLOCKS*4, image.height-3)))[0, ::4].astype(int)
+        actual = np.asarray(image.convert('RGBA').crop((0, image.height-4, blocks*4, image.height-3)))[0, ::4].astype(int)
     if np.max(np.abs(actual-expected)) > 1 or not np.array_equal(actual[8:], expected[8:]):
         raise ValueError('Authored MToon source domain/effect controls changed in DDS')
 
@@ -132,7 +163,7 @@ def build_material(output, document, binary, material, parameters, outline=False
     folder = Path(output)/'toon-shade-cache'
     folder.mkdir(exist_ok=True)
     png, dds, complete = [folder/(key+suffix) for suffix in ['.png', '.dds', '.json']]
-    report = {'profile': 'authored_material', 'metadata_version': 3, 'size': list(atlas.size),
+    report = {'profile': 'authored_material', 'metadata_version': METADATA_VERSION, 'size': list(atlas.size),
               'format': format_name, 'source_size': list(images[0].size), 'rectangles': rectangles, 'effects': effects}
     if not (dds.exists() and complete.exists()):
         atlas.save(png)

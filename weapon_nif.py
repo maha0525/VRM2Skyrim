@@ -42,11 +42,13 @@ BODY_VALUES = ('collisionFilter_layer', 'collisionFilter_flags', 'collisionFilte
                'qualityType', 'autoRemoveLevel', 'responseModifierFlag', 'numShapeKeysInContactPointProps',
                'forceCollideOntoPpu', 'bodyFlagsInt')
 # BSLightingShaderProperty values of the official SteelSword:0 (environment-masked
-# metal) and ForswornStaff staff01:0 (no environment map) shapes.
+# metal), ForswornStaff staff01:0 (no environment map), and Dawnbreaker3rdP:0 (glow map).
 METAL_SHADER = {'Shader_Type': 1, 'Shader_Flags_1': 0x82400381, 'Shader_Flags_2': 0x8001,
                 'Glossiness': 80., 'Env_Map_Scale': 1.}
 PLAIN_SHADER = {'Shader_Type': 0, 'Shader_Flags_1': 0x82400301, 'Shader_Flags_2': 0x8001,
                 'Glossiness': 48., 'Env_Map_Scale': 1.}
+GLOW_SHADER = {'Shader_Type': 2, 'Shader_Flags_1': 0x82400301, 'Shader_Flags_2': 0x8041,
+               'Glossiness': 80., 'Env_Map_Scale': 1.}
 # The drawn weapon follows the skeleton's WEAPON node (right hand). Sheathed weapons follow
 # the node named by the NIF's Prn string, written from this table: the bases' own Prn for
 # every kind but the staff, whose WeaponStaff node only the private follower skeleton has
@@ -222,10 +224,15 @@ def write_weapon_nif(path, shapes, base_nif, prn, game='SKYRIMSE'):
             props=BSTriShape.getbuf(), parent=root)
         shader = created.shader.properties
         shader.bufType = PynBufferTypes.BSLightingShaderPropertyBufType
-        for key, value in (METAL_SHADER if shape['metal'] else PLAIN_SHADER).items():
+        base_shader = GLOW_SHADER if shape.get('glow') else (METAL_SHADER if shape['metal'] else PLAIN_SHADER)
+        for key, value in base_shader.items():
             setattr(shader, key, value)
         shader.Spec_Color = (1., 1., 1.)
         shader.Spec_Str = 1.
+        if shape.get('glow'):
+            ec = shape.get('emissive_color', (1., 1., 1.))
+            shader.Emissive_Color = (float(ec[0]), float(ec[1]), float(ec[2]), 0.)
+            shader.Emissive_Mult = float(shape.get('emissive_mult', 1.))
         shader.Alpha = shape.get('alpha', 1.)
         if shape.get('double_sided'):
             shader.Shader_Flags_2 |= DOUBLE_SIDED
@@ -262,8 +269,13 @@ def read_weapon(path):
     with NifFile(str(path)) as nif:
         shapes = []
         for shape in nif.shapes:
+            sp = shape.shader.properties
             shapes.append({'name': shape.name, 'block': shape.blockname, 'vertices': len(shape.verts),
                            'triangles': len(shape.tris), 'textures': dict(shape.textures),
+                           'shader_type': int(sp.Shader_Type), 'shader_flags_1': int(sp.Shader_Flags_1),
+                           'shader_flags_2': int(sp.Shader_Flags_2),
+                           'emissive_color': tuple(float(v) for v in sp.Emissive_Color[:3]),
+                           'emissive_mult': float(sp.Emissive_Mult),
                            'points': np.array(shape.verts, float), 'normals': np.array(shape.normals, float),
                            'faces': np.array(shape.tris, int),
                            'translation': list(shape.transform.translation[:]), 'scale': shape.transform.scale})
