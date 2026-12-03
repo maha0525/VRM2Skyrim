@@ -4,11 +4,12 @@ const voiceState = {
   scenes: [],
   lines: {},          // scene_id -> [{ id: "01", text: "...", audio?: "..." }]
   linesDirty: false,  // true once user edits/imports lines so changing base voice won't overwrite
-  uploaded: new Set(),// lowercased filenames uploaded to server
+  audioIds: new Map(),// lowercased filename -> server audio_id (scoped to the current follower session)
   tools: null,
   activeTier: "required",
   loadedGame: "",
   loadedVoice: "",
+  generation: 0,
 };
 
 function initCustomVoice() {
@@ -91,7 +92,9 @@ function initCustomVoice() {
       });
       const res = await resp.json();
       if (!resp.ok) throw new Error(res.error || tr("音声ZIPの読み込みに失敗しました"));
-      voiceState.uploaded = new Set(res.files || []);
+      for (const [key, id] of Object.entries(res.audio_ids || {})) {
+        voiceState.audioIds.set(key.toLowerCase(), id);
+      }
       renderCustomVoice();
       $("voice-status").textContent = tr("音声ZIPから {0} 件の音声を読み込みました", res.count);
     } catch (e) {
@@ -112,11 +115,12 @@ async function ensureVoiceScenesLoaded(force = false) {
     renderCustomVoice();
     return;
   }
+  const gen = voiceState.generation;
   try {
     const res = await api(`/api/voice-scenes?game=${encodeURIComponent(game)}&voice=${encodeURIComponent(baseVoice)}`);
+    if (gen !== voiceState.generation) return;
     voiceState.scenes = res.scenes || [];
     voiceState.tools = res.tools || null;
-    voiceState.uploaded = new Set([...voiceState.uploaded, ...(res.uploaded_files || [])]);
     voiceState.loadedGame = game;
     voiceState.loadedVoice = baseVoice;
     if ((!voiceState.linesDirty || !Object.keys(voiceState.lines).length) && res.defaults) {
@@ -125,7 +129,40 @@ async function ensureVoiceScenesLoaded(force = false) {
     renderCustomVoice();
     refreshVoicePromptPreview();
   } catch (e) {
-    error(e.message);
+    if (gen === voiceState.generation) error(e.message);
+  }
+}
+
+function collectVoiceAudioIds() {
+  return Object.fromEntries(voiceState.audioIds);
+}
+
+function resetCustomVoice() {
+  const toRelease = [...voiceState.audioIds.values()];
+  voiceState.generation++;
+  voiceState.scenes = [];
+  voiceState.lines = {};
+  voiceState.linesDirty = false;
+  voiceState.audioIds = new Map();
+  voiceState.activeTier = "required";
+  voiceState.loadedGame = "";
+  voiceState.loadedVoice = "";
+  $("custom-voice-panel").hidden = true;
+  if ($("voice-persona-style")) $("voice-persona-style").value = "";
+  if ($("voice-persona-pronouns")) $("voice-persona-pronouns").value = "";
+  if ($("voice-paste-json")) $("voice-paste-json").value = "";
+  if ($("voice-prompt-preview")) $("voice-prompt-preview").value = "";
+  if ($("voice-tts-preview")) $("voice-tts-preview").value = "";
+  if ($("voice-tts-unmatched-only")) $("voice-tts-unmatched-only").checked = false;
+  if ($("voice-status")) $("voice-status").textContent = "";
+  if ($("voice-summary-bar")) $("voice-summary-bar").textContent = "";
+  if ($("voice-scenes-list")) $("voice-scenes-list").replaceChildren();
+  if ($("voice-prompt-box")) $("voice-prompt-box").open = false;
+  if ($("voice-tts-box")) $("voice-tts-box").open = false;
+  if ($("voice-import-json")) $("voice-import-json").value = "";
+  if ($("voice-zip-upload")) $("voice-zip-upload").value = "";
+  if (toRelease.length) {
+    api("/api/voice-release", { audio_ids: toRelease }).catch(() => {});
   }
 }
 
@@ -289,7 +326,7 @@ function matchedAudioFilename(sceneId, line) {
   if (line.audio) candidates.push(line.audio.toLowerCase());
   const base = `${sceneId}_${line.id}`.toLowerCase();
   for (const ext of [".wav", ".ogg", ".mp3", ".flac", ".m4a"]) candidates.push(base + ext);
-  return candidates.find(c => voiceState.uploaded.has(c)) || null;
+  return candidates.find(c => voiceState.audioIds.has(c)) || null;
 }
 
 function renderCustomVoice() {
@@ -398,7 +435,7 @@ function renderCustomVoice() {
           const res = await resp.json();
           if (!resp.ok) throw new Error(res.error || tr("音声の読み込みに失敗しました"));
           line.audio = res.filename;
-          voiceState.uploaded = new Set(res.files || []);
+          if (res.audio_id) voiceState.audioIds.set(res.filename.toLowerCase(), res.audio_id);
           renderCustomVoice();
         } catch (e) {
           error(e.message);

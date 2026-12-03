@@ -172,7 +172,8 @@ class CustomVoiceIntegrationTests(unittest.TestCase):
                 wav_bytes = wav_path.read_bytes()
                 res1 = app.upload_voice_audio("follow_01.wav", wav_bytes)
                 self.assertEqual(res1["filename"], "follow_01.wav")
-                self.assertIn("follow_01.wav", res1["files"])
+                self.assertIn("audio_id", res1)
+                self.assertNotIn("files", res1)
 
                 buf = io.BytesIO()
                 with zipfile.ZipFile(buf, "w") as zf:
@@ -181,24 +182,120 @@ class CustomVoiceIntegrationTests(unittest.TestCase):
                     zf.writestr("readme.txt", b"ignored")
                 res2 = app.upload_voice_zip(buf.getvalue())
                 self.assertEqual(res2["count"], 2)
-                self.assertIn("wait_01.wav", res2["files"])
-                self.assertIn("dismiss_01.wav", res2["files"])
+                self.assertEqual(set(res2["audio_ids"].keys()), {"wait_01.wav", "dismiss_01.wav"})
 
+                # voice_scenes must never leak uploaded audio filenames across sessions
                 scenes = app.voice_scenes("", "FemaleEvenToned")
                 self.assertEqual(len(scenes["scenes"]), len(VOICE_SCENES))
-                self.assertIn("wait_01.wav", scenes["uploaded_files"])
+                self.assertNotIn("uploaded_files", scenes)
+
+                # Releasing audio removes both the server registry entry and the stored file
+                stored_follow = app.voice_audio[res1["audio_id"]]["path"]
+                self.assertTrue(stored_follow.is_file())
+                released = app.release_voice_audio([res1["audio_id"]])
+                self.assertEqual(released["released"], 1)
+                self.assertNotIn(res1["audio_id"], app.voice_audio)
+                self.assertFalse(stored_follow.exists())
+                # Keep one file on disk before restarting to verify no auto-restore
+                stored_wait = app.voice_audio[res2["audio_ids"]["wait_01.wav"]]["path"]
+                stored_wait_copy = stored_wait.parent / ("deadbeef1234_wait_01.wav")
+                stored_wait_copy.write_bytes(wav_bytes)
             finally:
                 app.close()
+                # Closing cleans up files registered by this app instance
+                self.assertFalse(stored_wait.exists())
 
-            # Restarting the wizard against the same workspace must restore uploaded voice files
+            # Restarting the wizard against the same workspace must NOT restore previous voice files
             app2 = WizardApplication(workspace=tmp)
             try:
+                self.assertEqual(app2.voice_audio, {})
                 scenes2 = app2.voice_scenes("", "FemaleEvenToned")
-                self.assertIn("wait_01.wav", scenes2["uploaded_files"])
-                self.assertIn("dismiss_01.wav", scenes2["uploaded_files"])
-                self.assertIn("follow_01.wav", scenes2["uploaded_files"])
+                self.assertNotIn("uploaded_files", scenes2)
+                settings = FollowerSettings(
+                    npc_name="Second",
+                    mod_name="SecondFollower",
+                    voice_mode="custom",
+                    custom_voice_lines=default_voice_lines(),
+                )
+                with self.assertRaises(ValueError):
+                    app2.voice_sources({"voice_audio_ids": res2["audio_ids"]}, settings)
             finally:
                 app2.close()
+
+    def test_second_follower_cannot_inherit_first_followers_voice_audio(self):
+        from dataclasses import asdict
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from wizard import WizardApplication
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = WizardApplication(workspace=root / "workspace")
+            try:
+                source = root / "avatar.vrm"
+                source.write_bytes(b"vrm")
+                app.sources["s1"] = source
+                app.source_reports["s1"] = {"parts": [], "sha256": "a" * 64}
+                app.sources["s2"] = source
+                app.source_reports["s2"] = {"parts": [], "sha256": "b" * 64}
+
+                wav_a1 = root / "a1.wav"
+                wav_a2 = root / "a2.wav"
+                wav_b1 = root / "b1.wav"
+                write_silence_wav(wav_a1, 0.2)
+                write_silence_wav(wav_a2, 0.4)
+                write_silence_wav(wav_b1, 0.3)
+
+                # Follower 1 uploads both recruit_accept_01.wav and wait_01.wav
+                up_a1 = app.upload_voice_audio("recruit_accept_01.wav", wav_a1.read_bytes())
+                up_a2 = app.upload_voice_audio("wait_01.wav", wav_a2.read_bytes())
+                # Follower 2 only uploads recruit_accept_01.wav (forgets wait_01.wav)
+                up_b1 = app.upload_voice_audio("recruit_accept_01.wav", wav_b1.read_bytes())
+
+                captured = []
+                def fake_convert(src, game, blender, output, settings, progress=None, weapon_glbs=None, voice_audio=None):
+                    captured.append((settings.mod_id, dict(voice_audio or {})))
+                    output.mkdir(parents=True)
+                    archive = output / f"{settings.mod_id}.zip"
+                    archive.write_bytes(b"zip")
+                    return archive
+
+                catalog = SimpleNamespace(validate_settings=lambda settings: None)
+                lines = default_voice_lines()
+                s1 = asdict(FollowerSettings(npc_name="Air", mod_name="AirFollower", voice_mode="custom", custom_voice_lines=lines))
+                s2 = asdict(FollowerSettings(npc_name="DeepSeek", mod_name="DeepSeekFollower", voice_mode="custom", custom_voice_lines=lines))
+
+                with patch.object(app, "catalog", return_value=catalog), \
+                        patch("wizard.doctor", return_value={"ready": True}), \
+                        patch("wizard.convert", fake_convert):
+                    app.start({
+                        "source_id": "s1", "game": str(root), "blender": str(root),
+                        "settings": s1,
+                        "voice_audio_ids": {
+                            "recruit_accept_01.wav": up_a1["audio_id"],
+                            "wait_01.wav": up_a2["audio_id"],
+                        },
+                    })
+                    app.executor.submit(lambda: None).result(timeout=10)
+
+                    # Even if Follower 1's files were not yet released, Follower 2 only receives its own audio IDs
+                    app.start({
+                        "source_id": "s2", "game": str(root), "blender": str(root),
+                        "settings": s2,
+                        "voice_audio_ids": {
+                            "recruit_accept_01.wav": up_b1["audio_id"],
+                        },
+                    })
+                    app.executor.submit(lambda: None).result(timeout=10)
+
+                self.assertEqual(captured[0][0], "AirFollower")
+                self.assertEqual(set(captured[0][1].keys()), {"recruit_accept_01.wav", "wait_01.wav"})
+                self.assertEqual(captured[1][0], "DeepSeekFollower")
+                self.assertEqual(set(captured[1][1].keys()), {"recruit_accept_01.wav"})
+                self.assertNotIn("wait_01.wav", captured[1][1])
+                self.assertEqual(captured[1][1]["recruit_accept_01.wav"].read_bytes(), wav_b1.read_bytes())
+            finally:
+                app.close()
 
     @unittest.skipUnless(find_game(), "Local Skyrim.esm required")
     def test_extract_sample_lines_varies_by_base_voice(self):
@@ -247,7 +344,7 @@ class CustomVoiceIntegrationTests(unittest.TestCase):
             finally:
                 app.executor.shutdown(wait=False)
             self.assertEqual(res["count"], 3)
-            self.assertEqual(set(res["files"]), {
+            self.assertEqual(set(res["audio_ids"].keys()), {
                 "recruit_accept_01.wav",
                 "custom_accept.wav",
                 "wait_01.wav",

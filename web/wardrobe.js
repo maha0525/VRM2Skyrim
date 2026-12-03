@@ -48,7 +48,15 @@ function wardrobeLoad(source,settings=null){
   wardrobeState.nodes.clear();wardrobeState.garments.clear();wardrobeState.sequence=0;
   $('wardrobe-migration').hidden=true;
   wardrobeState.revision++;
-  if(!source){renderWardrobe();return;}
+  if(!source){
+    wardrobeState.hash='';
+    $('wardrobe-warning').textContent='';
+    $('wardrobe-garments').replaceChildren();
+    $('wardrobe-preview-images').replaceChildren();
+    $('wardrobe-preview-status').textContent='';
+    renderWardrobe();
+    return;
+  }
   const imported=settings?.armor_support&&settings.appearance_parts?.garments;
   wardrobeState.hash=imported?settings.appearance_source_sha256:source.sha256;
   if(imported){
