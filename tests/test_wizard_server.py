@@ -557,3 +557,63 @@ class ToonShaderServerTests(unittest.TestCase):
         with patch('wizard.shipped_adapter', return_value=None):
             missing = self.status(self.game)
             self.assertEqual((missing['available'], missing['state']), (False, 'other'))
+
+
+class CustomVoiceServerTests(unittest.TestCase):
+    """HTTP custom-voice upload, release, validation and session isolation."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.app = WizardApplication(self.root / 'workspace')
+        self.addCleanup(self.app.close)
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), handler_for(self.app))
+        self.worker = threading.Thread(target=self.server.serve_forever)
+        self.worker.start()
+        self.addCleanup(self.stop)
+        self.base = 'http://127.0.0.1:' + str(self.server.server_address[1])
+        self.opener = build_opener(ProxyHandler({}))
+        source = self.root / 'avatar.vrm'
+        source.write_bytes(b'vrm')
+        self.app.sources['avatar'] = source
+        self.app.source_reports['avatar'] = {'parts': [], 'sha256': 'f' * 64}
+        self.catalog = SimpleNamespace(validate_settings=lambda settings: None)
+
+    def stop(self):
+        self.server.shutdown()
+        self.worker.join()
+        self.server.server_close()
+
+    def post(self, route, data, headers=None):
+        body = data if isinstance(data, bytes) else json.dumps(data).encode()
+        try:
+            response = self.opener.open(Request(self.base + route, data=body, headers=headers or {}), timeout=10)
+            return response.status, json.load(response)
+        except HTTPError as error:
+            return error.code, json.load(error)
+
+    def test_voice_release_and_validation_isolate_sessions_over_http(self):
+        from custom_voice import default_voice_lines
+        status, up1 = self.post('/api/voice-audio', b'RIFF\x24\x00\x00\x00WAVEfmt ',
+                                {'X-Filename': quote('wait_01.wav'), 'Content-Type': 'application/octet-stream'})
+        self.assertEqual(status, 200)
+        self.assertIn('audio_id', up1)
+
+        scenes = json.load(self.opener.open(self.base + '/api/voice-scenes?game=&voice=FemaleEvenToned', timeout=10))
+        self.assertNotIn('uploaded_files', scenes)
+
+        settings = asdict(FollowerSettings(npc_name='Probe', mod_name='ProbeFollower',
+                                           voice_mode='custom', custom_voice_lines=default_voice_lines()))
+        req = {'source_id': 'avatar', 'game': str(self.root), 'settings': settings, 'check_voice': True}
+        with patch.object(self.app, 'catalog', return_value=self.catalog):
+            # Valid audio_id passes validation
+            self.assertEqual(self.post('/api/validate', {**req, 'voice_audio_ids': {'wait_01.wav': up1['audio_id']}})[0], 200)
+            # Releasing invalidates the old audio_id so it cannot be reused later
+            status, rel = self.post('/api/voice-release', {'audio_ids': [up1['audio_id']]})
+            self.assertEqual((status, rel['released']), (200, 1))
+            status, err = self.post('/api/validate', {**req, 'voice_audio_ids': {'wait_01.wav': up1['audio_id']}})
+            self.assertEqual(status, 400)
+            self.assertIn('wait_01.wav', err['error'])
+            # Empty voice_audio_ids is valid (silence fallback, never inherits released or other-session files)
+            self.assertEqual(self.post('/api/validate', {**req, 'voice_audio_ids': {}})[0], 200)

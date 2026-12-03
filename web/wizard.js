@@ -368,7 +368,7 @@ async function next() {
   state.navigationLoading=true;$('next').disabled=true;
   try {
     if(state.step===0){if(!state.source)throw new Error(tr("VRMファイルを選択してください"));const result=await loadCatalog();$('checks').replaceChildren();for(const [key,value]of Object.entries(result.checks)){const badge=document.createElement('span');badge.textContent=key+(value?' ✓':tr(" 未準備"));badge.className=value?'':'missing';$('checks').append(badge);}if(Object.values(result.checks).some(value=>!value))throw new Error(tr("環境が未準備です。パスを確認し、初回はSetup.cmdを実行してください。"));}
-    const result=await api('/api/validate',{source_id:state.source.source_id,game:$('game').value,settings:collect(),weapon_ids:weaponIds(),check_voice:state.step>=1,check_weapon:state.step>=2,check_shouts:state.step>=3});if(state.step===3)summarize(result.settings);
+    const result=await api('/api/validate',{source_id:state.source.source_id,game:$('game').value,settings:collect(),weapon_ids:weaponIds(),voice_audio_ids:collectVoiceAudioIds(),check_voice:state.step>=1,check_weapon:state.step>=2,check_shouts:state.step>=3});if(state.step===3)summarize(result.settings);
     if(state.step===0&&$('armor_support').value==='true'&&!wardrobeHasHair()&&!window.confirm(tr("「髪」に分類したメッシュがありません。身体や衣服に髪が含まれていると、鎧で髪が消えたり、兜を髪が突き抜けたりします。このまま進みますか？")))return;
     showStep(state.step+1);
   }catch(e){error(e.message);}finally{state.navigationLoading=false;renderCatalogStatus();}
@@ -398,7 +398,7 @@ async function poll() {
 }
 async function create() {
   error();$('create').disabled=true;
-  try {const result=await api('/api/jobs',{source_id:state.source.source_id,game:$('game').value,blender:$('blender').value,settings:collect(),weapon_ids:weaponIds()});state.job=result.job_id;$('wizard').hidden=true;$('progress').hidden=false;$('failure').hidden=true;$('progress').querySelector('.progress-bar').hidden=false;poll();}
+  try {const result=await api('/api/jobs',{source_id:state.source.source_id,game:$('game').value,blender:$('blender').value,settings:collect(),weapon_ids:weaponIds(),voice_audio_ids:collectVoiceAudioIds()});state.job=result.job_id;$('wizard').hidden=true;$('progress').hidden=false;$('failure').hidden=true;$('progress').querySelector('.progress-bar').hidden=false;poll();}
   catch(e){error(e.message);}finally{$('create').disabled=false;}
 }
 function preset() {
@@ -422,6 +422,7 @@ async function init() {
     $('next').disabled=true;$('create').disabled=true;$('source').disabled=true;
     throw new Error(tr("ウィザードの再起動が必要です（起動中 {0}／画面 {1}）。古いウィザードのターミナルで Ctrl+C を押し、Launch.cmd を開き直してください。新しく開いたページを使ってください（ポート番号が変わることがあります）。設定JSONを保存済みなら再起動後に読み込めます。", env.version, expected));
   }
+  state.initialDefaults=structuredClone(env.defaults);
   state.defaults={...env.defaults,fit_mode:'all_official'};$('version').textContent='VRM2Skyrim '+env.version;$('game').value=env.game;$('blender').value=env.blender;applySettings(env.defaults);$('fit_mode').value='all_official';
   $('legacy-armor-notice').hidden=!env.armor_registration?.legacy_patch;
   $('toon_enabled').addEventListener('change',renderToonShader);$('game').addEventListener('change',refreshToonShader);refreshToonShader();
@@ -447,7 +448,40 @@ async function init() {
   $('import-settings').onchange=()=>importSettingsFile($('import-settings').files[0]);
   bindFileDrop($('import-settings').closest('label'), importSettingsFile);
   bindFileDrop($('edit-nif')?.closest('label'), file=>{const dt=new DataTransfer();dt.items.add(file);$('edit-nif').files=dt.files;$('edit-status').textContent=file.name;});
-  $('again').onclick=async()=>{state.completedJob=null;$('result').hidden=true;$('equipment-edit').hidden=true;$('wizard').hidden=false;state.source=null;state.imported=null;state.pendingSelects=null;loadPhysics({});state.nameDirty=false;state.idDirty=false;$('source').value='';$('source-status').textContent=tr("次のVRMを選択してください");wardrobeLoad(null);showStep(0);try{await refreshSavedResults(state.resultJob);}catch(e){error(tr("前に作ったフォロワーの一覧を更新できませんでした：")+e.message);}};
+  $('again').onclick=resetWizard;
+}
+async function resetWizard() {
+  const lastResultJob=state.resultJob;
+  state.completedJob=null;state.job=null;state.resultJob=null;state.reviewSettings=null;
+  $('result').hidden=true;$('equipment-edit').hidden=true;$('progress').hidden=true;
+  $('failure').hidden=true;$('failure').textContent='';$('events').replaceChildren();$('stage').textContent='';
+  $('edit-nif').value='';$('edit-status').textContent='';
+  $('wizard').hidden=false;
+  state.source=null;state.imported=null;state.pendingSelects=null;state.catalogError='';
+  state.nameDirty=false;state.idDirty=false;state.weaponCards=[];
+  $('source').value='';$('source-status').textContent=tr("次のVRMを選択してください");
+  $('import-settings').value='';$('import-status').textContent='';
+  resetCustomVoice();
+  wardrobeLoad(null);
+  loadPhysics({});
+  for(const option of [...$('physics_stiffness').options])if(!['0.3','1','3'].includes(option.value))option.remove();
+  $('all-styles').checked=false;
+  $('head-search').value='';$('head-preview-images').replaceChildren();$('head-preview-status').textContent='';
+  $('perk-category').value='all';$('perk-search').value='';
+  $('spell-category').value='all';$('spell-search').value='';
+  $('summary').replaceChildren();
+  document.querySelectorAll('#wizard details').forEach(details=>{details.open=false;});
+  const base=state.initialDefaults||{...state.defaults,fit_mode:'selected'};
+  if(state.choices&&$('sex').value!==base.sex){
+    state.choices=null;state.catalogIdentity=null;state.catalogChecks=null;
+    for(const id of catalogSelects)$(id).replaceChildren();
+  }
+  applySettings(base);
+  $('fit_mode').value='all_official';
+  setupFitting(false);
+  renderCatalogStatus();
+  showStep(0);
+  try{await refreshSavedResults(lastResultJob);}catch(e){error(tr("前に作ったフォロワーの一覧を更新できませんでした：")+e.message);}
 }
 function bindFileDrop(el, onFile) {
   if (!el) return;

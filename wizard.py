@@ -121,8 +121,7 @@ class WizardApplication:
         self.source_reports = {}
         self.weapons = {}  # weapon_id -> {'path', 'report'}; the path never enters settings
         self.weapon_bases = {}
-        self.voice_audio = {}  # filename.lower() -> Path for custom voice uploads
-        self._restore_voice_audio()
+        self.voice_audio = {}  # audio_id -> {'filename', 'path'}; never shared or restored across sessions
         self.jobs = {}
         self.catalogs = {}
         self.lock = threading.Lock()
@@ -136,22 +135,6 @@ class WizardApplication:
                     self.jobs[job['id']] = job
             except (ValueError, OSError, KeyError, TypeError):
                 logging.warning('Could not restore completed wizard result: %s', path)
-
-    def _restore_voice_audio(self):
-        """Restore previously uploaded custom voice audio files from workspace/voice-inputs."""
-        import re
-        voice_dir = self.workspace / "voice-inputs"
-        if not voice_dir.is_dir():
-            return
-        allowed = {".wav", ".ogg", ".mp3", ".flac", ".m4a"}
-        files = sorted(
-            (p for p in voice_dir.iterdir() if p.is_file() and p.suffix.lower() in allowed),
-            key=lambda p: p.stat().st_mtime,
-        )
-        for path in files:
-            m = re.match(r"^[0-9a-f]{12}_(.+)$", path.name)
-            orig = m.group(1) if m else path.name
-            self.voice_audio[orig.lower()] = path
 
     def remember_job(self, job):
         output = Path(job['output']).resolve()
@@ -241,12 +224,12 @@ class WizardApplication:
             raise ValueError("音声ファイル（.wav / .ogg / .mp3 / .flac / .m4a）を選んでください")
         dest_dir = self.workspace / "voice-inputs"
         dest_dir.mkdir(exist_ok=True)
-        path = dest_dir / f"{uuid.uuid4().hex[:12]}_{fname}"
+        audio_id = uuid.uuid4().hex
+        path = dest_dir / f"{audio_id[:12]}_{fname}"
         path.write_bytes(blob)
         with self.lock:
-            self.voice_audio[fname.lower()] = path
-            files = sorted(self.voice_audio.keys())
-        return {"filename": fname, "size": len(blob), "files": files}
+            self.voice_audio[audio_id] = {"filename": fname, "path": path}
+        return {"audio_id": audio_id, "filename": fname, "size": len(blob)}
 
     def upload_voice_zip(self, blob):
         import io
@@ -255,6 +238,8 @@ class WizardApplication:
         dest_dir = self.workspace / "voice-inputs"
         dest_dir.mkdir(exist_ok=True)
         added = []
+        audio_ids = {}
+        replaced_paths = []
         with zipfile.ZipFile(io.BytesIO(blob)) as zf:
             for info in zf.infolist():
                 if info.is_dir():
@@ -263,16 +248,59 @@ class WizardApplication:
                 if not fname or fname.startswith(".") or Path(fname).suffix.lower() not in allowed:
                     continue
                 data = zf.read(info)
-                path = dest_dir / f"{uuid.uuid4().hex[:12]}_{fname}"
+                audio_id = uuid.uuid4().hex
+                path = dest_dir / f"{audio_id[:12]}_{fname}"
                 path.write_bytes(data)
+                key = fname.lower()
                 with self.lock:
-                    self.voice_audio[fname.lower()] = path
+                    prev_id = audio_ids.get(key)
+                    if prev_id:
+                        prev = self.voice_audio.pop(prev_id, None)
+                        if prev is not None:
+                            replaced_paths.append(prev["path"])
+                    self.voice_audio[audio_id] = {"filename": fname, "path": path}
+                    audio_ids[key] = audio_id
                 added.append(fname)
+        for old_path in replaced_paths:
+            old_path.unlink(missing_ok=True)
         if not added:
             raise ValueError("ZIP内に音声ファイル（.wav / .ogg / .mp3）が見つかりませんでした")
+        return {"added": sorted(added), "count": len(added), "audio_ids": audio_ids}
+
+    def release_voice_audio(self, audio_ids):
+        if not isinstance(audio_ids, list) or any(not isinstance(aid, str) for aid in audio_ids):
+            raise ValueError("Invalid audio_ids")
+        paths = []
         with self.lock:
-            files = sorted(self.voice_audio.keys())
-        return {"added": sorted(added), "count": len(added), "files": files}
+            busy = any(job["status"] in ("queued", "running") for job in self.jobs.values())
+            for aid in audio_ids:
+                entry = self.voice_audio.pop(aid, None)
+                if entry is not None:
+                    paths.append(entry["path"])
+        if not busy:
+            for path in paths:
+                path.unlink(missing_ok=True)
+        return {"released": len(paths)}
+
+    def voice_sources(self, request, settings):
+        """Uploaded voice audio files explicitly selected by this wizard session."""
+        if settings.voice_mode != "custom":
+            return None
+        raw = request.get("voice_audio_ids")
+        if not raw:
+            return {}
+        if not isinstance(raw, dict):
+            raise ValueError("Invalid voice_audio_ids")
+        resolved = {}
+        with self.lock:
+            for key, audio_id in raw.items():
+                if not isinstance(key, str) or not isinstance(audio_id, str):
+                    raise ValueError("Invalid voice_audio_ids entry")
+                entry = self.voice_audio.get(audio_id)
+                if entry is None or not entry["path"].is_file():
+                    raise ValueError(f"アップロード済みの音声が見つかりません（{key}）。音声ファイルを読み込み直してください。")
+                resolved[key.lower()] = entry["path"]
+        return resolved
 
     def voice_scenes(self, game, base_voice="FemaleEvenToned"):
         from custom_voice import VOICE_SCENES, extract_sample_lines, voice_tools_status
@@ -288,8 +316,6 @@ class WizardApplication:
             "context_en": s["context_en"],
             "samples": samples.get(s["id"], {"ja": s.get("default_lines_ja", []), "en": []}),
         } for s in VOICE_SCENES]
-        with self.lock:
-            uploaded = sorted(self.voice_audio.keys())
         defaults = {}
         for s in VOICE_SCENES:
             if s["tier"] == "optional":
@@ -301,7 +327,6 @@ class WizardApplication:
             "scenes": scenes,
             "defaults": defaults,
             "tools": voice_tools_status(game_path),
-            "uploaded_files": uploaded,
         }
 
     def start(self, request):
@@ -317,8 +342,7 @@ class WizardApplication:
             from custom_voice import validate_custom_voice_settings
             validate_custom_voice_settings(settings)
         weapon_glbs = self.weapon_sources(request, settings)
-        with self.lock:
-            voice_audio = dict(self.voice_audio) if settings.voice_mode == "custom" else None
+        voice_audio = self.voice_sources(request, settings)
         checks = doctor(game, blender)
         if not all(checks.values()):
             raise ValueError("必要な環境が未設定です: " + ", ".join(key for key, value in checks.items() if not value))
@@ -547,6 +571,11 @@ class WizardApplication:
 
     def close(self):
         self.executor.shutdown(wait=True)
+        with self.lock:
+            entries = list(self.voice_audio.values())
+            self.voice_audio.clear()
+        for entry in entries:
+            entry["path"].unlink(missing_ok=True)
 
 
 def handler_for(app):
@@ -662,6 +691,8 @@ def handler_for(app):
                 if self.path == '/api/voice-zip':
                     return self.reply(app.upload_voice_zip(blob))
                 request = json.loads(blob)
+                if self.path == '/api/voice-release':
+                    return self.reply(app.release_voice_audio(request.get('audio_ids', [])))
                 if self.path == '/api/voice-prompt':
                     from custom_voice import build_ai_prompt, extract_sample_lines
                     game_path = Path(request.get('game', '')) if request.get('game') else None
@@ -695,6 +726,7 @@ def handler_for(app):
                     if request.get('check_voice', False) and settings.voice_mode == 'custom':
                         from custom_voice import validate_custom_voice_settings
                         validate_custom_voice_settings(settings)
+                        app.voice_sources(request, settings)
                     if request.get('check_weapon', True):  # the GLBs are chosen in STEP 03
                         app.weapon_sources(request, settings)
                     return self.reply({"settings": asdict(settings)})
