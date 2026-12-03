@@ -26,14 +26,18 @@ class ToonTests(unittest.TestCase):
     def test_shader_packages_keep_normal_and_diagnostic_distinct(self):
         # Exercise packaging separately from the full Windows FXC/GPU checks.
         source = (b'#\tinclude "Common/LightingEval.hlsli"\n'
-                  b'\tPS_OUTPUT psout;\n\tfloat4 color = 0;\n'
+                  b'\tPS_OUTPUT psout;\n'
+                  b'#\tif defined(DEFERRED)\n\tif (SharedData::ssgiSettings.ReplaceAmbient != 0 && !inReflection)\n'
+                  b'\tfloat4 color = 0;\n'
                   b'\tfloat3 worldNormal = normalize(mul(tbn, normal.xyz));\n'
                   b'#\tif !defined(DEFERRED)\n\tcolor.xyz = ColorManagement::SceneToLinear(color.xyz);\n'
                   b'\t// Stored as 1 - vertexAO so the cleared default (0) means no occlusion\n'
+                  b'\tpsout.Diffuse.rgb = PreExposure::EncodeScene(psout.Diffuse.rgb);\n'
                   b'#\tif defined(FUR_SHELLS_DEPTH)\n\tpsout = (PS_OUTPUT)0;\n#\tendif\n\n\treturn psout;\n')
         composite = (b'#include "Common/GBuffer.hlsli"\n'
                      b'\tfloat3 albedo = AlbedoTexture[dispatchID.xy];\n'
-                     b'\tSampleSSGI(dispatchID.xy, normalWS, ssgiAo, ssgiIl);\n')
+                     b'#if defined(SSGI)\n\tif (abs(depth - FrameBuffer::FarPlaneDepth()) > 1e-6 && SharedData::ssgiSettings.Enabled != 0) {\n'
+                     b'\t}\n#endif\n\n\tfloat3 color = linDiffuseColor + specularColor;\n')
         with tempfile.TemporaryDirectory() as temp:
             # The layout of the Bottled Shaders mod folder: Shaders/ and the
             # licence folder SKSE/Plugins/CommunityShaders/Licenses beside it.
@@ -77,7 +81,7 @@ class ToonTests(unittest.TestCase):
                     self.assertIn(f'#define V2S_TOON_DIAGNOSTIC {int(is_diagnostic)}'.encode(), lighting)
                     self.assertEqual(len(package.namelist()), 13)
                     self.assertNotIn(b'defined(SKINNED)', lighting)
-                    self.assertEqual(metadata['bottled_shaders_release'], '1.0.22')
+                    self.assertEqual(metadata['bottled_shaders_release'], '2.0.7')
                     self.assertEqual(hashlib.sha256(package.read('Shaders/DeferredCompositeCS.hlsl')).hexdigest(),
                                      metadata['patched_composite_sha256'])
                     for name in LICENSE_FILES:
@@ -86,17 +90,19 @@ class ToonTests(unittest.TestCase):
                     self.assertIn('Shaders/VRM2Skyrim/VRM2Skyrim-LICENSE.txt', package.namelist())
                     for name in ('Lighting.hlsl', 'DeferredCompositeCS.hlsl'):
                         self.assertTrue(package.read('Shaders/'+name).startswith(MODIFIED_NOTICE.encode()), name)
-                    # The diagnostic colour precedes the fur-shell depth clear.
+                    # The diagnostic colour precedes PreExposure::EncodeScene and the fur-shell depth clear.
+                    self.assertLess(lighting.index(b'psout.Diffuse.xyz = float3(1, 0, 1);'),
+                                    lighting.index(b'PreExposure::EncodeScene(psout.Diffuse.rgb);'))
                     self.assertLess(lighting.index(b'psout.Diffuse.xyz = float3(1, 0, 1);'),
                                     lighting.index(b'psout = (PS_OUTPUT)0;'))
             (root/'Lighting.hlsl').write_bytes(source+b'changed')
             with self.assertRaisesRegex(ValueError, 'Unsupported Community'):
                 shader_package(root, mod/'output', licenses=explicit)
 
-    def test_committed_shader_zip_is_the_patch_of_bottled_shaders_1_0_22(self):
+    def test_committed_shader_zip_is_the_patch_of_bottled_shaders_2_0_7(self):
         # The originals are not in the repository. Removing exactly the lines
         # the adapter inserts from the committed ZIP must give files whose
-        # SHA256 are the 1.0.22 originals, and patching those must give the ZIP.
+        # SHA256 are the 2.0.7 originals, and patching those must give the ZIP.
         with zipfile.ZipFile(SHIPPED_SHADER) as package:
             lighting = package.read('Shaders/Lighting.hlsl').decode('utf8')
             composite = package.read('Shaders/DeferredCompositeCS.hlsl').decode('utf8')
@@ -119,25 +125,26 @@ class ToonTests(unittest.TestCase):
         original_composite = composite[len(MODIFIED_NOTICE):]
         for inserted in ('#include "VRM2Skyrim/ToonDeferred.hlsli"\n',
                          '\tconst bool v2sMarked = V2SIsMarkedMask(MasksTexture[dispatchID.xy]);\n',
-                         '    if (v2sMarked) {\n        ssgiAo = 1;\n        ssgiIl = 0;\n    }\n'):
+                         '#if defined(SSGI) || defined(CAPSULE_SHADOWS)\n\tif (!v2sMarked) {\n#endif\n',
+                         '#if defined(SSGI) || defined(CAPSULE_SHADOWS)\n\t}\n#endif\n\n'):
             self.assertEqual(original_composite.count(inserted), 1, inserted)
             original_composite = original_composite.replace(inserted, '')
         original_composite = original_composite.encode('utf8')
         self.assertEqual(hashlib.sha256(original_lighting).hexdigest(), SUPPORTED_LIGHTING)
         self.assertEqual(hashlib.sha256(original_composite).hexdigest(), SUPPORTED_COMPOSITE)
-        self.assertEqual(SUPPORTED_LIGHTING, '188f5016869dc3a2cf1460a56296b01ddf848b641e4c9e0c36d809a02c800b90')
-        self.assertEqual(SUPPORTED_COMPOSITE, '8abca54c90d1f2f732120ee8c9d43318d342cda74cc3b12e7206a5c5a0e0a7a9')
+        self.assertEqual(SUPPORTED_LIGHTING, 'd6ceda842f12d2e52b2fa6f646d8d48e73856347b297652c4b808b410d14122a')
+        self.assertEqual(SUPPORTED_COMPOSITE, '2f4b75757717e0ac9d603d5ebfa553afdabf31aeab1efa790af17938faa385de')
         self.assertEqual(patch_lighting(original_lighting), lighting.encode('utf8'))
         self.assertEqual(patch_composite(original_composite), composite.encode('utf8'))
         diagnostic = patch_lighting(original_lighting, diagnostic=True)
         self.assertEqual(diagnostic.replace(b'#define V2S_TOON_DIAGNOSTIC 1', b'#define V2S_TOON_DIAGNOSTIC 0'),
                          lighting.encode('utf8'))
-        # Already patched files and the 1.0.4 forward anchor are refused.
+        # Already patched files and an older forward anchor are refused.
         for function, patched in ((patch_lighting, lighting), (patch_composite, composite)):
             with self.assertRaisesRegex(ValueError, 'Unsupported Community'):
                 function(patched.encode('utf8'))
-        old = original_lighting.replace(b'ColorManagement::SceneToLinear(color.xyz);\n\tcolor.xyz += specularColor;',
-                                        b'Color::IrradianceToLinear(color.xyz);\n\tcolor.xyz += specularColor;')
+        old = original_lighting.replace(b'ColorManagement::SceneToLinear(color.xyz);',
+                                        b'Color::IrradianceToLinear(color.xyz);')
         self.assertNotEqual(old, original_lighting)
         with patch('toon.SUPPORTED_LIGHTING', hashlib.sha256(old).hexdigest()), \
                 self.assertRaisesRegex(ValueError, 'anchor changed'):

@@ -20,8 +20,9 @@ def verify(shader_root, output, diagnostic=False):
     feature_flags = ('DYNAMIC_CUBEMAPS', 'IBL', 'LIGHT_LIMIT_FIX', 'SKYLIGHTING',
                      'SCREEN_SPACE_GI', 'SCREEN_SPACE_SHADOWS', 'WETNESS_EFFECTS',
                      'EXTENDED_MATERIALS', 'VOLUMETRIC_SHADOWS', 'EXP_HEIGHT_FOG',
-                     'VANILLA_FRESNEL', 'EXTENDED_TRANSLUCENCY', 'NIGHT_EYE')
-    # Bottled Shaders 1.0.22 selects Linear Lighting at compile time.
+                     'VANILLA_FRESNEL', 'EXTENDED_TRANSLUCENCY', 'NIGHT_EYE',
+                     'PHYSICAL_SKY', 'DETAIL_MAPS')
+    # Bottled Shaders 2.0.7 selects Linear Lighting at compile time.
     linear = ('ENABLE_LL',)
     variants = [
         ('forward', 'ps_5_0', ('PSHADER', 'SKINNED')),
@@ -76,10 +77,11 @@ def verify(shader_root, output, diagnostic=False):
         results = list(pool.map(compile_variant, variants))
     (output/'compile-verification.json').write_text(json.dumps(results, indent=2), encoding='utf8')
     composites = []
-    for name, flags in [('ssgi', ('SSGI',)), ('plain', ()),
-                        ('features', ('SSGI', 'DYNAMIC_CUBEMAPS', 'IBL', 'SKYLIGHTING')),
+    for name, flags in [('ssgi', ('SSGI',)), ('ssgi-sh', ('SSGI', 'SSGI_SH')), ('plain', ()),
+                        ('capsule', ('CAPSULE_SHADOWS',)), ('ssgi-capsule', ('SSGI', 'CAPSULE_SHADOWS')),
+                        ('features', ('SSGI', 'DYNAMIC_CUBEMAPS', 'IBL', 'SKYLIGHTING', 'CAPSULE_SHADOWS', 'SSR', 'PHYSICAL_SKY')),
                         ('reverse-z', ('SSGI', 'REVERSE_Z')), ('terrain', ('SSGI', 'TERRAIN_BLENDING')),
-                        ('linear', ('SSGI', 'ENABLE_LL')), ('linear-features', ('SSGI', 'DYNAMIC_CUBEMAPS', 'IBL', 'SKYLIGHTING', 'ENABLE_LL'))]:
+                        ('linear', ('SSGI', 'ENABLE_LL')), ('linear-features', ('SSGI', 'DYNAMIC_CUBEMAPS', 'IBL', 'SKYLIGHTING', 'CAPSULE_SHADOWS', 'ENABLE_LL'))]:
         hashes = []
         for kind, folder in [('original', shader_root), ('toon', output/patched_folder/'Shaders')]:
             path = output/f'{kind}-composite-{name}.cso'

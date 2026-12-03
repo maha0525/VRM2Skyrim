@@ -94,7 +94,7 @@ def toon_shader_status(game):
     """The shipped shader ZIP and the Community Shaders shaders in the game folder.
 
     Compares <game>/Data/Shaders/Lighting.hlsl and DeferredCompositeCS.hlsl:
-    `state` is 'original' (Bottled Shaders 1.0.22, ZIP not installed yet),
+    `state` is 'original' (Bottled Shaders 2.0.7, ZIP not installed yet),
     'installed' (the shipped ZIP's patched files), 'unchecked' (neither file is
     there; MO2 keeps them in its own mods folder) or 'other'. The wizard only
     warns; toon shading stays selectable.

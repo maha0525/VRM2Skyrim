@@ -17,7 +17,7 @@ float V2SToonData(uint index)
     return TexGlowSampler.Load(int3(pixel, 0)).a;
 }
 
-// The conversion Community Shaders (Bottled Shaders 1.0.22) Lighting.hlsl
+// The conversion Community Shaders (Bottled Shaders 2.0.7) Lighting.hlsl
 // applies to a non-PBR base texture, so shade and effect colours stay in the
 // space of material.BaseColor. Without Linear Lighting it returns the colour
 // unchanged apart from the Effects 11 ColorPow, like Color::Diffuse in 1.0.4.

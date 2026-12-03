@@ -526,9 +526,9 @@ class ToonShaderServerTests(unittest.TestCase):
             self.assertEqual(self.status(self.game)['available'], False)
 
     def test_shader_hashes_select_original_installed_unchecked_and_other(self):
-        from toon import SHIPPED_SHADER, shipped_adapter
+        from toon import BOTTLED_SHADERS_RELEASE, SHIPPED_SHADER, shipped_adapter
         self.assertEqual(self.status(self.game), {'archive': SHIPPED_SHADER.name, 'available': True,
-                                                  'release': '1.0.22', 'state': 'unchecked'})
+                                                  'release': BOTTLED_SHADERS_RELEASE, 'state': 'unchecked'})
         self.assertEqual(self.status('')['state'], 'unchecked')
         shaders = self.game / 'Data/Shaders'
         shaders.mkdir(parents=True)

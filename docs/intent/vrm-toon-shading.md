@@ -1,5 +1,14 @@
 # VRM-only toon shading
 
+## Bottled Shaders V2 2.0.7 update (2026-12-04)
+
+Status: 完了 (2026-12-04: the user installed the rebuilt `VRM2Skyrim-Toon-Shader-0.15.0.zip` on Bottled Shaders V2 2.0.7 and confirmed toon shading works in game).
+
+- Updated target Community Shaders release from Bottled Shaders 1.0.22 (`CommunityShaders.dll` 1.9.0.0) to **Bottled Shaders 2.0.7** (`CommunityShaders.dll` 2.0.0.0; `Lighting.hlsl` `d6ceda84…122a`, `DeferredCompositeCS.hlsl` `2f4b7575…85de`).
+- `Lighting.hlsl`: saved `directionalAmbientColor` before the new `SharedData::ssgiSettings.ReplaceAmbient != 0` zeroing pass so toon materials retain ambient/rim lighting when SSGI replaces ambient (SSGI IL in `ScreenSpaceGI/composite.cs.hlsl` multiplies by `AlbedoTexture`, which is zeroed for toon pixels). Moved the diagnostic magenta override before `PreExposure::EncodeScene`.
+- `DeferredCompositeCS.hlsl`: wrapped the `SSGI` / `CAPSULE_SHADOWS` occlusion block in `if (!v2sMarked)` so toon pixels skip SSGI AO and Capsule Shadows while leaving unmarked pixels and plain permutations byte-identical.
+- Verified with `tests/compile_toon.py` (28 `Lighting.hlsl` permutations + 10 `DeferredCompositeCS.hlsl` permutations compiled with FXC) and unit tests; aligned `docs/TOON.md`, `README.md`, and `README.ja.md` to `0.15.0` / `Bottled Shaders 2.0.7`.
+
 ## Shader ZIP shipped in the repository (2026-10-28)
 
 Status: 完了 (2026-10-28: the user installed the shipped ZIP on Bottled Shaders 1.0.22 and saw the toon shading applied in game).

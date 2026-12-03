@@ -18,19 +18,19 @@ from settings import VERSION, load_settings
 ROOT = Path(__file__).resolve().parent
 SIGNATURE = bytes((255, 0, 255, 255, 0, 255, 0, 255))
 # Original Shaders/Lighting.hlsl and Shaders/DeferredCompositeCS.hlsl of the
-# Community Shaders build shipped in the Nexus release Bottled Shaders 1.0.22.
-SUPPORTED_LIGHTING = '188f5016869dc3a2cf1460a56296b01ddf848b641e4c9e0c36d809a02c800b90'
-SUPPORTED_COMPOSITE = '8abca54c90d1f2f732120ee8c9d43318d342cda74cc3b12e7206a5c5a0e0a7a9'
-BOTTLED_SHADERS_RELEASE = '1.0.22'
-# CommunityShaders.dll FileVersion of that release. Bottled Shaders 1.0.4 reports
-# the same version with different shaders, so the wizard compares shader hashes.
-COMMUNITY_SHADERS_DLL_VERSION = '1.9.0.0'
+# Community Shaders build shipped in the Nexus release Bottled Shaders 2.0.7.
+SUPPORTED_LIGHTING = 'd6ceda842f12d2e52b2fa6f646d8d48e73856347b297652c4b808b410d14122a'
+SUPPORTED_COMPOSITE = '2f4b75757717e0ac9d603d5ebfa553afdabf31aeab1efa790af17938faa385de'
+BOTTLED_SHADERS_RELEASE = '2.0.7'
+# CommunityShaders.dll FileVersion of that release. Other Bottled Shaders 2.0.x
+# releases can share this version with different shaders, so the wizard compares shader hashes.
+COMMUNITY_SHADERS_DLL_VERSION = '2.0.0.0'
 # Committed for users; rebuild with --shader-root on every VERSION bump.
 SHIPPED_SHADER = ROOT/'toon-shader'/f'VRM2Skyrim-Toon-Shader-{VERSION}.zip'
 # Community Shaders licence files, relative to the folder that holds Shaders/.
 LICENSE_FOLDER = Path('SKSE/Plugins/CommunityShaders/Licenses')
 LICENSE_FILES = ('COPYING.txt', 'EXCEPTIONS.md', 'THIRD_PARTY.md', 'LICENSE-Perapechka-MIT.txt')
-MODIFIED_NOTICE = f'''// Modified by VRM2Skyrim on 2026-10-28 for VRM toon shading: marked VRM
+MODIFIED_NOTICE = f'''// Modified by VRM2Skyrim on 2026-12-04 for VRM toon shading: marked VRM
 // materials use VRM2Skyrim/*.hlsli; other materials keep the original code.
 // Original file: Community Shaders as shipped in Bottled Shaders {BOTTLED_SHADERS_RELEASE}.
 // This modified file is distributed under GPL-3.0 with the Community Shaders
@@ -94,14 +94,14 @@ def patch_lighting(source, diagnostic=False):
 #include "VRM2Skyrim/ToonBridge.hlsli"
 #endif'''
     initializer = '\tPS_OUTPUT psout;'
+    replace_ambient = '#\tif defined(DEFERRED)\n\tif (SharedData::ssgiSettings.ReplaceAmbient != 0 && !inReflection)'
     ambient = '\tfloat4 color = 0;'
-    # 1.0.22 renamed Color::IrradianceToLinear to ColorManagement::SceneToLinear;
-    # this is still the scene-to-linear step that starts the forward-only block.
+    # Scene-to-linear step that starts the forward-only block.
     forward = '#\tif !defined(DEFERRED)\n\tcolor.xyz = ColorManagement::SceneToLinear(color.xyz);'
-    # The diagnostic colour goes before the fur-shell depth pass clears psout
-    # (new in 1.0.22), so that clearing still applies.
-    finish = '#\tif defined(FUR_SHELLS_DEPTH)\n\tpsout = (PS_OUTPUT)0;\n#\tendif\n\n\treturn psout;'
-    for token in (include, initializer, ambient, forward, finish):
+    # The diagnostic colour precedes PreExposure::EncodeScene (new in 2.0.x) and
+    # the fur-shell depth clear, so pre-exposure and depth clearing both apply.
+    finish = '\tpsout.Diffuse.rgb = PreExposure::EncodeScene(psout.Diffuse.rgb);'
+    for token in (include, initializer, replace_ambient, ambient, forward, finish):
         if text.count(token) != 1:
             raise ValueError('Shader integration anchor changed: '+token)
     text = text.replace(include, replacement)
@@ -109,9 +109,14 @@ def patch_lighting(source, diagnostic=False):
 #if !defined(LANDSCAPE) && !defined(LODLANDSCAPE) && !defined(TRUE_PBR)
     V2SInitializeToon();
 #endif''')
+    text = text.replace(replace_ambient, '''#if !defined(LANDSCAPE) && !defined(LODLANDSCAPE) && !defined(TRUE_PBR)
+    float3 v2sDirectionalAmbient = directionalAmbientColor;
+#endif
+'''+replace_ambient)
     text = text.replace(ambient, '''#if !defined(LANDSCAPE) && !defined(LODLANDSCAPE) && !defined(TRUE_PBR)
     float3 v2sAmbient = 0;
     if (V2SToonEnabled) {
+        directionalAmbientColor = v2sDirectionalAmbient + ShadowSampling::GetCloudScatterLighting(cloudScatterColor, cloudScatter, ambientNormal);
         float3 flatAmbient = float3(DirectionalAmbient[0].w, DirectionalAmbient[1].w, DirectionalAmbient[2].w);
         v2sAmbient = V2SToonAmbient(directionalAmbientColor, Color::Ambient(flatAmbient), V2SToon.giEqualization);
     }
@@ -171,17 +176,15 @@ def patch_composite(source):
     text = source.decode('utf-8-sig').replace('\r\n', '\n')
     include = '#include "Common/GBuffer.hlsli"'
     albedo = '\tfloat3 albedo = AlbedoTexture[dispatchID.xy];'
-    sample = '\tSampleSSGI(dispatchID.xy, normalWS, ssgiAo, ssgiIl);'
-    for token in (include, albedo, sample):
+    ssgi_start = '#if defined(SSGI)\n\tif (abs(depth - FrameBuffer::FarPlaneDepth()) > 1e-6 && SharedData::ssgiSettings.Enabled != 0) {'
+    ssgi_end = '\tfloat3 color = linDiffuseColor + specularColor;'
+    for token in (include, albedo, ssgi_start, ssgi_end):
         if text.count(token) != 1:
             raise ValueError('Shader composite anchor changed: '+token)
     text = text.replace(include, include+'\n#include "VRM2Skyrim/ToonDeferred.hlsli"')
     text = text.replace(albedo, albedo+'\n\tconst bool v2sMarked = V2SIsMarkedMask(MasksTexture[dispatchID.xy]);')
-    text = text.replace(sample, sample+'''
-    if (v2sMarked) {
-        ssgiAo = 1;
-        ssgiIl = 0;
-    }''')
+    text = text.replace(ssgi_start, '#if defined(SSGI) || defined(CAPSULE_SHADOWS)\n\tif (!v2sMarked) {\n#endif\n'+ssgi_start)
+    text = text.replace(ssgi_end, '#if defined(SSGI) || defined(CAPSULE_SHADOWS)\n\t}\n#endif\n\n'+ssgi_end)
     return (MODIFIED_NOTICE+text).encode('utf8')
 
 
