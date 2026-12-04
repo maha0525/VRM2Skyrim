@@ -165,9 +165,9 @@ def resolve_vanilla_dial_strings(game_data: Path, lang: str) -> dict[int, str]:
     """Load official Skyrim.esm .STRINGS table for the requested language."""
     info = SUPPORTED_LANGUAGES.get(lang, SUPPORTED_LANGUAGES["en"])
     bsa_lang = info["bsa_lang"]
-    table = load_table(Path(game_data), "skyrim", "strings", (bsa_lang,))
+    table = load_table(Path(game_data), "Skyrim.esm", "strings", (bsa_lang,))
     if not table and bsa_lang != "english":
-        table = load_table(Path(game_data), "skyrim", "strings", ("english",))
+        table = load_table(Path(game_data), "Skyrim.esm", "strings", ("english",))
     if lang == "zh-CN" and table:
         return {sid: to_simplified_chinese(text) for sid, text in table.items()}
     return table
@@ -184,9 +184,9 @@ def resolve_vanilla_desc(game_data: Path, base_record, lang: str) -> str:
     sid = struct.unpack("<I", raw)[0]
     info = SUPPORTED_LANGUAGES.get(lang, SUPPORTED_LANGUAGES["en"])
     bsa_lang = info["bsa_lang"]
-    table = load_table(Path(game_data), "skyrim", "dlstrings", (bsa_lang,))
+    table = load_table(Path(game_data), "Skyrim.esm", "dlstrings", (bsa_lang,))
     if sid not in table and bsa_lang != "english":
-        table = load_table(Path(game_data), "skyrim", "dlstrings", ("english",))
+        table = load_table(Path(game_data), "Skyrim.esm", "dlstrings", ("english",))
     text = table.get(sid, "")
     return to_simplified_chinese(text) if lang == "zh-CN" else text
 

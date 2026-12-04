@@ -20,6 +20,8 @@ from mod_localization import (
     build_localized_assets,
     build_source_translation_payload,
     build_translation_prompt,
+    resolve_vanilla_desc,
+    resolve_vanilla_dial_strings,
     rewrite_esp,
     to_simplified_chinese,
     validate_localized_assets,
@@ -308,6 +310,85 @@ class ModLocalizationTests(unittest.TestCase):
         prompt_en = build_translation_prompt(settings_dict, "ja", ["en"], ui_lang="en")
         self.assertIn("ASCII", prompt_en)
         self.assertEqual(to_simplified_chinese("跟著我。我需要你的幫助。"), "跟着我。我需要你的帮助。")
+
+    def test_interface_bsa_string_resolution_and_chinese_primary_weapon_desc(self):
+        with tempfile.TemporaryDirectory() as temp:
+            data = Path(temp) / "Data"
+            data.mkdir()
+            (data / "Skyrim - Interface.bsa").touch()
+            with patch("localized_strings.BSA") as archive:
+                archive.return_value.entries = {
+                    "strings/skyrim_japanese.strings": None,
+                    "strings/skyrim_english.strings": None,
+                    "strings/skyrim_chinese.strings": None,
+                    "strings/skyrim_chinese.dlstrings": None,
+                }
+                blobs = {
+                    "strings/skyrim_japanese.strings": make_string_table({100: "ついて来い"}),
+                    "strings/skyrim_english.strings": make_string_table({100: "Follow me."}),
+                    "strings/skyrim_chinese.strings": make_string_table({100: "跟著我。"}),
+                    "strings/skyrim_chinese.dlstrings": make_string_table({200: "額外傷害 10 點。"}, "dlstrings"),
+                }
+                archive.return_value.read.side_effect = lambda rel: blobs[rel]
+                self.assertEqual(resolve_vanilla_dial_strings(data, "ja")[100], "ついて来い")
+                self.assertEqual(resolve_vanilla_dial_strings(data, "en")[100], "Follow me.")
+                self.assertEqual(resolve_vanilla_dial_strings(data, "zh-TW")[100], "跟著我。")
+                self.assertEqual(resolve_vanilla_dial_strings(data, "zh-CN")[100], "跟着我。")
+                rec = Record(b"WEAP", 0x00012EB7, 0, [(b"DESC", struct.pack("<I", 200))])
+                self.assertEqual(resolve_vanilla_desc(data, rec, "zh-TW"), "額外傷害 10 點。")
+                self.assertEqual(resolve_vanilla_desc(data, rec, "zh-CN"), "额外伤害 10 点。")
+
+            # Verify weapon.catalog_records reads catalog.path.parent for zh-CN/zh-TW primary languages
+            from game_catalog import GameCatalog
+            import weapon as weapon_mod
+            (data / "Strings").mkdir()
+            (data / "Strings/skyrim_chinese.dlstrings").write_bytes(make_string_table({200: "額外傷害 10 點。"}, "dlstrings"))
+            base_weap = Record(b"WEAP", 0x00012EB7, 0, [
+                (b"EDID", b"TestSword\0"),
+                (b"FULL", b"Test Sword\0"),
+                (b"DESC", struct.pack("<I", 200)),
+                (b"DATA", struct.pack("<IfH", 100, 10.0, 12)),
+                (b"DNAM", b"\x00" * 100),
+                (b"CRDT", b"\x00" * 16),
+            ])
+            stat_rec = Record(b"STAT", 0x00012EB8, 0, [(b"EDID", b"1stPersonTestSword\0")])
+            cat = GameCatalog.__new__(GameCatalog)
+            cat.path = data / "Skyrim.esm"
+            cat.by_editor_id = {"TestSword": base_weap}
+            cat.by_form_id = {base_weap.form_id: base_weap, stat_rec.form_id: stat_rec}
+            cat.strings = {}
+            cat.descriptions = {}
+            cat.english_strings = {}
+            cat.english_descriptions = {200: "English fallback."}
+            cat.first_person_static = lambda _base: stat_rec
+            output = Path(temp) / "out"
+            output.mkdir()
+            (output / "weapon.json").write_text(
+                json.dumps({"base": "TestSword", "source": {"sha256": "a" * 64}, "bounds": [[-1, -1, -1], [1, 1, 1]]}),
+                encoding="utf8",
+            )
+            settings = FollowerSettings(
+                npc_name="大肥鱼",
+                mod_name="DeepSeekChan",
+                mod_language="zh-CN",
+                weapon_mode="original",
+                original_weapons=[{
+                    "base": "TestSword",
+                    "name": "鲸剑",
+                    "kind": "sword",
+                    "filename": "sword.glb",
+                    "sha256": "a" * 64,
+                    "length": 1.0,
+                    "grip": 0.2,
+                    "flip": False,
+                    "roll": 0.0,
+                    "stats": {},
+                    "enchantment": "none",
+                }],
+            )
+            with patch("weapon.weapon_records", return_value=[]):
+                res = weapon_mod.catalog_records(settings, cat, output)
+            self.assertEqual(res[0]["description"], "额外伤害 10 点。")
 
 
 class LocalizationWizardServerTests(unittest.TestCase):

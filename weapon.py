@@ -556,7 +556,8 @@ def catalog_records(settings, catalog, output):
                 description = catalog.label(base, b'DESC', language='en')
             else:
                 from mod_localization import resolve_vanilla_desc
-                description = resolve_vanilla_desc(getattr(catalog, 'data', Path()), base, target_lang) or catalog.label(base, b'DESC', language='en')
+                game_data = catalog.path.parent if getattr(catalog, 'path', None) else getattr(catalog, 'data', Path())
+                description = resolve_vanilla_desc(game_data, base, target_lang) or catalog.label(base, b'DESC', language='en')
         chosen = None
         if original['enchantment'] not in ('keep', 'none'):
             chosen = catalog.weapon_enchantment(original['enchantment'])
