@@ -1293,3 +1293,30 @@ code {
   color: var(--text);
   margin: 8px 0;
 }
+
+/* Multi-language FOMOD Editor */
+.l10n-languages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 10px 0 4px;
+}
+.l10n-lang-chip {
+  margin: 0;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+}
+#l10n-prompt-scope {
+  width: auto;
+  min-height: 38px;
+  margin-top: 0;
+  padding: 6px 12px;
+}
+#l10n-paste-json.drag {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  outline: 2px dashed var(--accent);
+  outline-offset: 2px;
+}

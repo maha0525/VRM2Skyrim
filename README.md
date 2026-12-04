@@ -24,6 +24,8 @@ Guided by a 5-step browser wizard, you can convert your 3D model, set up removab
   Reads VRM 1.0 (`VRMC_vrm.expressions`) and VRM 0.x (`VRM.blendShapeMaster`) facial morph targets and exports Skyrim SE `HeadPart` (`BSDynamicTriShape`), `FaceGeom`, and `FRTRI003` `.tri` morphs (43 standard phoneme, blink, brow, and dialogue/mood/combat expressions) automatically—no extra runtime mod required. Avatars without facial morphs (or builds with headwear face/hair visibility switching) keep the static head behavior.
 - **Custom Voice & Original Dialogue**
   Create a dedicated `VoiceType` with custom dialogue across 30 follower scenes (recruitment, following, favor commands, combat, greetings, and more). Includes AI script prompt generation, batch TTS JSON export, drag-and-drop audio ZIP import, and automatic `.fuz`, `.lip`, and `.seq` generation.
+- **Multi-Language FOMOD Packaging (Japanese, English, Simplified & Traditional Chinese)**
+  Choose the mod's primary language in STEP 02 and optionally add extra languages in STEP 05 to automatically generate a FOMOD installer ZIP where users pick their display language in MO2 or Vortex. Includes translation JSON export/import, AI translation prompt generation, and per-language custom voice overrides (unassigned languages or lines automatically fall back to the primary language's audio).
 - **Automatic Sitting Height Adjustment**
   Compensates for your avatar's leg length and proportions so they sit at a natural height on chairs and benches.
 
@@ -92,7 +94,7 @@ This starts the local server and opens the wizard in your default web browser.
 
 ### STEP 02: Identity & Profile
 
-- **Follower Name, Mod Name, and Plugin Name**: Set the in-game display name and the generated `.esp` filename.
+- **Follower Name, Mod Name, Plugin Name & Primary Language**: Set the in-game display name, generated `.esp` filename, and base language (Japanese / English / Simplified Chinese / Traditional Chinese).
 - **Sex, Height, and Weight**: Choose the animation skeleton (Female / Male) and body scale.
 - **Voice Type & Marriage Dialogue**: Pick from Skyrim's available voice types and marriage options.
 
@@ -113,6 +115,7 @@ This starts the local server and opens the wizard in your default web browser.
 
 ### STEP 05: Review & Build
 
+- **Multi-Language FOMOD (Optional)**: Enable additional languages (Japanese / English / Simplified Chinese / Traditional Chinese) to export/import translation JSON, generate an AI translation prompt, edit localized follower/outfit/weapon names and dialogue subtitles, and optionally upload per-language voice overrides. Adding at least one extra language outputs a FOMOD installer ZIP; leaving it off outputs a standard flat ZIP.
 - Review your configuration summary and click **Build Follower Mod**.
 - You can also click **Export Settings JSON** beforehand so you can reload and tweak the same setup later.
 

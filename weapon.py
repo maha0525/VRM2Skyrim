@@ -547,7 +547,17 @@ def catalog_records(settings, catalog, output):
         report = json.loads((Path(output) / f'{stem(index)}.json').read_text(encoding='utf8'))
         if report['base'] != base.editor_id or report['source']['sha256'] != original['sha256']:
             raise ValueError(f'Original weapon {index + 1} model was built for different settings')
-        description = catalog.label(base, b'DESC') if base.values(b'DESC') else ''
+        description = ''
+        if base.values(b'DESC'):
+            target_lang = getattr(settings, 'mod_language', 'ja') or 'ja'
+            if target_lang == 'ja':
+                description = catalog.label(base, b'DESC')
+            elif target_lang == 'en':
+                description = catalog.label(base, b'DESC', language='en')
+            else:
+                from mod_localization import resolve_vanilla_desc
+                game_data = catalog.path.parent if getattr(catalog, 'path', None) else getattr(catalog, 'data', Path())
+                description = resolve_vanilla_desc(game_data, base, target_lang) or catalog.label(base, b'DESC', language='en')
         chosen = None
         if original['enchantment'] not in ('keep', 'none'):
             chosen = catalog.weapon_enchantment(original['enchantment'])

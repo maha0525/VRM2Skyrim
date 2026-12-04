@@ -358,6 +358,8 @@ def validate(output, skeleton=None, game_data=None):
             check_bounds(generated, model_report['bounds'], index)
             textures |= weapon_textures
             weapon_report.append(model_report)
+    from mod_localization import validate_localized_assets
+    localization_report = validate_localized_assets(output, settings)
     preview = output / "dds-preview"
     preview.mkdir(exist_ok=True)
     texture_reports = []
@@ -379,6 +381,7 @@ def validate(output, skeleton=None, game_data=None):
         'head_models': validate_head_models(output, settings),
         'clothing_skin': validate_clothing_skin(output, settings),
         'original_weapons': weapon_report,
+        'localization': localization_report,
     }
     (output / "validation.json").write_text(
         json.dumps(report, indent=2), encoding="utf-8"

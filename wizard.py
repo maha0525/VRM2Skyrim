@@ -302,6 +302,34 @@ class WizardApplication:
                 resolved[key.lower()] = entry["path"]
         return resolved
 
+    def localized_voice_sources(self, request, settings):
+        """Per-language uploaded voice audio overrides ({lang: {filename_lower: Path}})."""
+        if settings.voice_mode != "custom" or not settings.localizations:
+            return {}
+        raw = request.get("localized_voice_audio_ids")
+        if not raw:
+            return {}
+        if not isinstance(raw, dict):
+            raise ValueError("Invalid localized_voice_audio_ids")
+        resolved = {}
+        with self.lock:
+            for lang, mapping in raw.items():
+                if lang not in settings.localizations:
+                    continue
+                if not isinstance(mapping, dict):
+                    raise ValueError(f"Invalid localized_voice_audio_ids entry for {lang}")
+                lang_map = {}
+                for key, audio_id in mapping.items():
+                    if not isinstance(key, str) or not isinstance(audio_id, str):
+                        raise ValueError(f"Invalid localized_voice_audio_ids item for {lang}")
+                    entry = self.voice_audio.get(audio_id)
+                    if entry is None or not entry["path"].is_file():
+                        raise ValueError(f"アップロード済みの音声が見つかりません（{lang}/{key}）。音声ファイルを読み込み直してください。")
+                    lang_map[key.lower()] = entry["path"]
+                if lang_map:
+                    resolved[lang] = lang_map
+        return resolved
+
     def voice_scenes(self, game, base_voice="FemaleEvenToned"):
         from custom_voice import VOICE_SCENES, extract_sample_lines, voice_tools_status
         game_path = Path(game) if game else None
@@ -343,6 +371,7 @@ class WizardApplication:
             validate_custom_voice_settings(settings)
         weapon_glbs = self.weapon_sources(request, settings)
         voice_audio = self.voice_sources(request, settings)
+        localized_voice_audio = self.localized_voice_sources(request, settings)
         checks = doctor(game, blender)
         if not all(checks.values()):
             raise ValueError("必要な環境が未設定です: " + ", ".join(key for key, value in checks.items() if not value))
@@ -361,8 +390,9 @@ class WizardApplication:
             job["garments"] = [{"id": g["id"], "name": g["name"]} for g in settings.appearance_parts.get("garments", [])] if settings.armor_support else []
             job["weapon_mode"] = settings.weapon_mode
             job["toon_enabled"] = settings.toon_enabled
+            job["languages"] = [settings.mod_language, *settings.localizations.keys()]
             self.jobs[job_id] = job
-        self.executor.submit(self._run, job, source, game, blender, output, settings, weapon_glbs, voice_audio)
+        self.executor.submit(self._run, job, source, game, blender, output, settings, weapon_glbs, voice_audio, localized_voice_audio)
         return {"job_id": job_id}
 
     def start_weapon_preview(self, request):
@@ -533,7 +563,7 @@ class WizardApplication:
             with self.lock:
                 job.update(status="failed", error=str(error))
 
-    def _run(self, job, source, game, blender, output, settings, weapon_glbs=None, voice_audio=None):
+    def _run(self, job, source, game, blender, output, settings, weapon_glbs=None, voice_audio=None, localized_voice_audio=None):
         job["status"] = "running"
 
         def progress(name):
@@ -545,6 +575,8 @@ class WizardApplication:
             kwargs = {"weapon_glbs": weapon_glbs}
             if settings.voice_mode == "custom":
                 kwargs["voice_audio"] = voice_audio
+                if localized_voice_audio:
+                    kwargs["localized_voice_audio"] = localized_voice_audio
             archive = convert(source, game, blender, output, settings, progress, **kwargs)
             with self.lock:
                 job.update(status="complete", archive=archive.name,
@@ -693,6 +725,16 @@ def handler_for(app):
                 request = json.loads(blob)
                 if self.path == '/api/voice-release':
                     return self.reply(app.release_voice_audio(request.get('audio_ids', [])))
+                if self.path == '/api/localization-prompt':
+                    from mod_localization import build_source_translation_payload, build_translation_prompt
+                    settings_dict = request.get('settings') or {}
+                    source_lang = request.get('source_lang') or settings_dict.get('mod_language') or 'ja'
+                    target_langs = request.get('target_langs') or []
+                    ui_lang = request.get('ui_lang', 'ja')
+                    return self.reply({
+                        'prompt': build_translation_prompt(settings_dict, source_lang, target_langs, ui_lang=ui_lang),
+                        'template': build_source_translation_payload(settings_dict),
+                    })
                 if self.path == '/api/voice-prompt':
                     from custom_voice import build_ai_prompt, extract_sample_lines
                     game_path = Path(request.get('game', '')) if request.get('game') else None
@@ -727,6 +769,7 @@ def handler_for(app):
                         from custom_voice import validate_custom_voice_settings
                         validate_custom_voice_settings(settings)
                         app.voice_sources(request, settings)
+                        app.localized_voice_sources(request, settings)
                     if request.get('check_weapon', True):  # the GLBs are chosen in STEP 03
                         app.weapon_sources(request, settings)
                     return self.reply({"settings": asdict(settings)})

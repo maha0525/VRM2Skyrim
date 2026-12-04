@@ -32,6 +32,7 @@ function applySettings(settings) {
   if(state.choices)updateStyles(settings.combat_style);
   loadWeapon(settings);
   loadCustomVoiceSettings(settings);
+  loadLocalizationSettings(settings);
   updateLevel(); updateMarriage(); renderChoices(); renderToonShader();
 }
 // The shipped shader ZIP targets the Community Shaders of one Bottled Shaders
@@ -79,6 +80,8 @@ function collect(options={}) {
   settings.physics_source_sha256=state.physicsHash||'';
   settings.voice_mode=$('voice_mode').value||'official';
   settings.custom_voice_lines=settings.voice_mode==='custom'?collectCustomVoiceLines():{};
+  settings.mod_language=$('mod_language')?.value||'ja';
+  settings.localizations=collectLocalizations();
   // Original weapons are chosen in STEP 03; earlier steps send them only when complete (as check_weapon).
   settings.original_weapons=originalWeaponSettings(settings.weapon_mode==='original'&&(state.step>=2||!!options.weaponCard),
     options.weaponCard?[options.weaponCard]:undefined);
@@ -335,6 +338,7 @@ function showStep(step) {
   $('back').hidden=step===0;$('next').hidden=step===4;$('create').hidden=step!==4;window.scrollTo(0,0);
   if(step===2)markWeaponPreviewStale();  // appearance inputs of STEP 01/02 are part of the preview
   if(step===3)renderShouts();  // the shout priority follows the STEP 03 combat style
+  if(step===4)renderLocalization();
 }
 function summarize(settings) {
   state.reviewSettings=settings;
@@ -354,6 +358,11 @@ function summarize(settings) {
   rows.push([tr("衣服"),settings.armor_support?tr("{0}品を着脱可能（初期装備{1}品）", settings.appearance_parts.garments.length, settings.appearance_parts.garments.filter(g=>g.equipped).length):tr("元の衣服を着脱しない")]);
   rows.push([tr("シャウト"),settings.shouts.length?settings.shouts.map(shoutName).join(i18n.language==='en'?', ':'、'):tr("なし")]);
   rows.push([tr("トゥーン描画"),settings.toon_enabled?tr("有効"):tr("無効")]);
+  const extraLangs=Object.keys(settings.localizations||{});
+  const langSummary=extraLangs.length
+    ? tr("多言語 FOMOD（{0}）", [settings.mod_language||'ja',...extraLangs].map(c=>l10nLangInfo(c).short).join(' / '))
+    : l10nLangInfo(settings.mod_language||'ja').label;
+  rows.push([tr("出力言語"),langSummary]);
   rows.push([tr("開始武器"),weaponSummary(settings)]);
   if(settings.combat_style_mode==='custom')rows.push([tr('専用戦闘スタイル'),tr('コピー元: {0}',settings.combat_style_custom.source)]);
   rows.push([tr("髪・布の物理演算"),settings.physics_enabled?tr("FSMPを使用 · 硬さ{0} · {1}", settings.physics_stiffness, settings.physics_nodes.length?settings.physics_nodes.length+tr("メッシュを選択"):tr("髪・衣服を自動選択")):tr("固定")]);
@@ -368,7 +377,7 @@ async function next() {
   state.navigationLoading=true;$('next').disabled=true;
   try {
     if(state.step===0){if(!state.source)throw new Error(tr("VRMファイルを選択してください"));const result=await loadCatalog();$('checks').replaceChildren();for(const [key,value]of Object.entries(result.checks)){const badge=document.createElement('span');badge.textContent=key+(value?' ✓':tr(" 未準備"));badge.className=value?'':'missing';$('checks').append(badge);}if(Object.values(result.checks).some(value=>!value))throw new Error(tr("環境が未準備です。パスを確認し、初回はSetup.cmdを実行してください。"));}
-    const result=await api('/api/validate',{source_id:state.source.source_id,game:$('game').value,settings:collect(),weapon_ids:weaponIds(),voice_audio_ids:collectVoiceAudioIds(),check_voice:state.step>=1,check_weapon:state.step>=2,check_shouts:state.step>=3});if(state.step===3)summarize(result.settings);
+    const result=await api('/api/validate',{source_id:state.source.source_id,game:$('game').value,settings:collect(),weapon_ids:weaponIds(),voice_audio_ids:collectVoiceAudioIds(),localized_voice_audio_ids:collectLocalizedVoiceAudioIds(),check_voice:state.step>=1,check_weapon:state.step>=2,check_shouts:state.step>=3});if(state.step===3)summarize(result.settings);
     if(state.step===0&&$('armor_support').value==='true'&&!wardrobeHasHair()&&!window.confirm(tr("「髪」に分類したメッシュがありません。身体や衣服に髪が含まれていると、鎧で髪が消えたり、兜を髪が突き抜けたりします。このまま進みますか？")))return;
     showStep(state.step+1);
   }catch(e){error(e.message);}finally{state.navigationLoading=false;renderCatalogStatus();}
@@ -398,7 +407,7 @@ async function poll() {
 }
 async function create() {
   error();$('create').disabled=true;
-  try {const result=await api('/api/jobs',{source_id:state.source.source_id,game:$('game').value,blender:$('blender').value,settings:collect(),weapon_ids:weaponIds(),voice_audio_ids:collectVoiceAudioIds()});state.job=result.job_id;$('wizard').hidden=true;$('progress').hidden=false;$('failure').hidden=true;$('progress').querySelector('.progress-bar').hidden=false;poll();}
+  try {const result=await api('/api/jobs',{source_id:state.source.source_id,game:$('game').value,blender:$('blender').value,settings:collect(),weapon_ids:weaponIds(),voice_audio_ids:collectVoiceAudioIds(),localized_voice_audio_ids:collectLocalizedVoiceAudioIds()});state.job=result.job_id;$('wizard').hidden=true;$('progress').hidden=false;$('failure').hidden=true;$('progress').querySelector('.progress-bar').hidden=false;poll();}
   catch(e){error(e.message);}finally{$('create').disabled=false;}
 }
 function preset() {
@@ -414,7 +423,7 @@ async function refreshSavedResults(preferred=$('saved-job').value) {
   $('saved-results').hidden=saved.jobs.length===0;
 }
 async function init() {
-  initCombatStyle();initWeapon();initCustomVoice();
+  initCombatStyle();initWeapon();initCustomVoice();initLocalization();
   for(let i=0;i<skills.length;i++){const label=document.createElement('label');label.textContent=tr(skillLabels[i]);const input=document.createElement('input');input.id='skill-'+skills[i];input.type='number';input.min='0';input.max='100';input.value='20';label.append(input);$('skills').append(label);}
   const env=await api('/api/environment');
   const expected=document.querySelector('meta[name="converter-version"]').content;
@@ -462,6 +471,7 @@ async function resetWizard() {
   $('source').value='';$('source-status').textContent=tr("次のVRMを選択してください");
   $('import-settings').value='';$('import-status').textContent='';
   resetCustomVoice();
+  resetLocalization();
   wardrobeLoad(null);
   loadPhysics({});
   for(const option of [...$('physics_stiffness').options])if(!['0.3','1','3'].includes(option.value))option.remove();
@@ -518,6 +528,7 @@ document.addEventListener('languagechange',()=>{
   }
   renderWardrobe();renderPhysics();updateLevel();renderCatalogStatus();renderToonShader();
   renderWeaponCards();
+  renderLocalization();
   if(state.source)$('source-status').textContent=tr('{0} · {1}メッシュ · {2}三角形',state.source.filename,state.source.mesh_count,state.source.triangles.toLocaleString(i18n.language));
   if(state.step===4&&state.reviewSettings)summarize(state.reviewSettings);
   if(state.completedJob&&!$('result').hidden)renderResultAppearance(state.completedJob);
