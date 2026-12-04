@@ -1268,11 +1268,13 @@ def voice_records(game_data: Path, settings):
             private_topics.append((dial, built))
 
     # Resolve localized Skyrim.esm DIAL FULL (4-byte LSTRING ID) to plain UTF-8 strings for our non-localized ESP
-    strings_table = _load_strings(game_data, "japanese") or _load_strings(game_data, "english")
+    from mod_localization import DEFAULT_RECRUIT_PROMPTS, resolve_vanilla_dial_strings
+    target_lang = getattr(settings, "mod_language", "ja") or "ja"
+    strings_table = resolve_vanilla_dial_strings(game_data, target_lang)
     flat_records = [vtyp, qust]
     dialogue_topics = []
     if recruit_infos:
-        recruit_prompt = "ついて来てくれ。手を貸してほしい"
+        recruit_prompt = DEFAULT_RECRUIT_PROMPTS.get(target_lang, DEFAULT_RECRUIT_PROMPTS["en"])
         if RECRUIT_VANILLA_DIAL_ID in vanilla_dials:
             fvals = vanilla_dials[RECRUIT_VANILLA_DIAL_ID].values(b"FULL")
             if fvals and len(fvals[0]) == 4:

@@ -76,6 +76,8 @@ class FollowerSettings:
     physics_source_sha256: str = ""
     physics_stiffness: float = 1.0
     toon_enabled: bool = True
+    mod_language: str = "ja"
+    localizations: dict = field(default_factory=dict)
 
     def __post_init__(self):
         if not isinstance(self.mod_id, str) or not isinstance(self.author, str):
@@ -99,6 +101,9 @@ class FollowerSettings:
         if self.voice_mode == "custom" and self.custom_voice_lines:
             from custom_voice import normalize_voice_lines
             self.custom_voice_lines = normalize_voice_lines(self.custom_voice_lines)
+        from mod_localization import validate_localizations, validate_mod_language
+        self.mod_language = validate_mod_language(self.mod_language)
+        self.localizations = validate_localizations(self.localizations, self.mod_language)
         from combat_style import validate_custom
         validate_custom(self.combat_style_custom)
         if self.combat_style_mode not in ('existing', 'custom'):

@@ -203,7 +203,7 @@ def configure_actor(npc, settings, catalog, base_stats, shouts=()):
     return factions
 
 
-def build_npc(game_data, output, settings=None, catalog=None, voice_audio=None):
+def build_npc(game_data, output, settings=None, catalog=None, voice_audio=None, localized_voice_audio=None):
     output = Path(output)
     settings = settings or load_settings(output)
     catalog = catalog or GameCatalog(game_data)
@@ -298,6 +298,7 @@ def build_npc(game_data, output, settings=None, catalog=None, voice_audio=None):
         (b"DATA", struct.pack("<6f", *location))])
     plugin_path = output / "mod" / settings.plugin_name
     dialogue_topics = None
+    audio_manifest = None
     if settings.voice_mode == "custom":
         from custom_voice import build_voice_assets, validate_custom_voice_settings, voice_records, write_voice_runtime
         validate_custom_voice_settings(settings)
@@ -317,6 +318,10 @@ def build_npc(game_data, output, settings=None, catalog=None, voice_audio=None):
     if settings.voice_mode == "custom":
         from custom_voice import write_voice_seq
         write_voice_seq(output, settings, master_count=1 + len(extra_masters))
+    if settings.localizations:
+        from mod_localization import build_localized_assets
+        build_localized_assets(output, Path(game_data), settings, catalog=catalog,
+                               audio_manifest=audio_manifest, localized_voice_audio=localized_voice_audio)
     write_runtime(output, settings)
     from gear_head_runtime import write_runtime as write_head_runtime
     write_head_runtime(output, settings)
